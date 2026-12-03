@@ -1,5 +1,5 @@
 import * as React from "react"
-import { Bookmark, BookOpen, ChevronsUpDown, CircleCheck, CircleDashed, Clock3, History, Library, PanelLeft, PanelLeftClose, PanelLeftOpen, Plus, X } from "lucide-react"
+import { Bookmark, BookOpen, ChevronDown, ChevronsUpDown, CircleCheck, CircleDashed, Clock3, History, Library, PanelLeft, PanelLeftClose, PanelLeftOpen, Plus, X } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { isFinished, tintFor } from "@/lib/library.js"
 import { useApp, type Book, type ShelfFilter } from "@/app/store"
@@ -154,10 +154,7 @@ function FullRail({ slid = false }: { slid?: boolean }) {
           <Plus strokeWidth={1.9} />{t("shelf.add")}
         </button>
         <ContinueReading />
-        <nav aria-label={t("a11y.pages")} className="-mt-3">
-          <ShelfLink />
-          <Filters />
-        </nav>
+        <ShelfNav />
         {reading && <Conversations book={reading} />}
       </div>
 
@@ -248,6 +245,40 @@ function RailToggle() {
   )
 }
 
+// The shelf and its filters, which fold away under it (remembered on this
+// device).
+const FOLD_KEY = "lingolens.rail.filters"
+
+function ShelfNav() {
+  const t = useT()
+  const [open, setOpen] = React.useState(() => { try { return localStorage.getItem(FOLD_KEY) !== "off" } catch { return true } })
+  const toggle = () => setOpen((o) => {
+    try { localStorage.setItem(FOLD_KEY, o ? "off" : "on") } catch { /* private mode */ }
+    return !o
+  })
+  const label = t(open ? "rail.filtersHide" : "rail.filtersShow")
+  return (
+    <nav aria-label={t("a11y.pages")} className="-mt-3">
+      <div className="relative">
+        <ShelfLink />
+        <button
+          id="rail-fold"
+          type="button"
+          className="absolute top-1/2 right-1 grid size-7 -translate-y-1/2 place-items-center rounded-md text-muted-foreground transition-colors duration-150 outline-none hover:bg-black/5 hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/35 dark:hover:bg-white/10"
+          title={label}
+          aria-label={label}
+          aria-expanded={open}
+          aria-controls="rail-filters"
+          onClick={toggle}
+        >
+          <ChevronDown className={cn("size-4 transition-transform duration-200", !open && "-rotate-90")} strokeWidth={1.8} />
+        </button>
+      </div>
+      <Filters hidden={!open} />
+    </nav>
+  )
+}
+
 function ShelfLink() {
   const t = useT()
   const view = useApp((s) => s.view)
@@ -260,7 +291,7 @@ function ShelfLink() {
       id="rail-shelf"
       href="#/"
       aria-current={view === "library" && filter === "all" ? "page" : undefined}
-      className={row}
+      className={cn(row, "pr-10")}
       onClick={(e) => { e.preventDefault(); slideRail(false); showShelf("all") }}
     >
       <Library strokeWidth={1.8} />
@@ -280,7 +311,7 @@ const FILTERS: { f: ShelfFilter; icon: typeof Bookmark }[] = [
   { f: "expiring", icon: Clock3 },
 ]
 
-function Filters() {
+function Filters({ hidden }: { hidden: boolean }) {
   const t = useT()
   const view = useApp((s) => s.view)
   const current = useApp((s) => s.shelfFilter)
@@ -288,7 +319,7 @@ function Filters() {
   const loaded = useApp((s) => s.booksLoaded)
   const shelf = books.filter((b) => !isExpired(b))
   return (
-    <ul id="rail-filters" className="m-0 mt-px flex list-none flex-col gap-px p-0">
+    <ul id="rail-filters" hidden={hidden} className="m-0 mt-px flex list-none flex-col gap-px p-0">
       {FILTERS.map(({ f, icon: Icon }) => {
         const n = shelf.filter((b) => inFilter(b, f)).length
         if (f === "expiring" && !n) return null
@@ -298,7 +329,7 @@ function Filters() {
               type="button"
               data-filter={f}
               aria-current={view === "library" && current === f ? "page" : undefined}
-              className={cn(row, "pl-6")}
+              className={cn(row, "pr-10 pl-6")} // counts in line with the shelf's, beside its fold button
               onClick={() => { slideRail(false); showShelf(f) }}
             >
               <Icon strokeWidth={1.8} />

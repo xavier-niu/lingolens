@@ -139,6 +139,16 @@ check('Continue reading: the text last read, how far along', (await page.getAttr
 check('…and Reading counts it', (await filterCount('reading')) === '1');
 await page.screenshot({ path: `${OUT}/r-shelf-filters.png` });
 
+// The filters fold away under the shelf, and stay folded on this device.
+check('the shelf\'s filters show at first', await page.isVisible('#rail-filters') && (await page.getAttribute('#rail-fold', 'aria-expanded')) === 'true');
+await page.click('#rail-fold');
+check('…its fold button hides them', !(await page.isVisible('#rail-filters')) && (await page.getAttribute('#rail-fold', 'aria-expanded')) === 'false');
+await page.reload();
+await page.waitForSelector('#library-view:not([hidden]) .book');
+check('…this device remembers', !(await page.isVisible('#rail-filters')));
+await page.click('#rail-fold');
+check('…and shows them again', await page.isVisible('#rail-filters'));
+
 // ---- open a text
 await page.goto(BASE + '#/read/' + b.id);
 await page.waitForSelector('#reader-view:not([hidden])');
