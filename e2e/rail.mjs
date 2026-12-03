@@ -253,6 +253,8 @@ await page.waitForFunction(() => !document.body.classList.contains('chat-open'))
 // Another text: its own conversations, the one from before.
 await page.goto(BASE + '#/read/' + a.id);
 await page.waitForSelector('#rail-chat-list button');
+check('a text without headings: Contents beside it all the same, empty', await page.isVisible('#toc[data-mode="beside"]')
+  && !(await page.$('#toc-list li')) && (await page.textContent('#toc-none')) === 'No headings in this text.');
 const theirs = await page.$$eval('#rail-chat-list button', (bs) => bs.map((x) => x.dataset.id + ':' + x.textContent));
 check('another text: just its own conversations', theirs.length === 1 && theirs[0].startsWith('railchat0001') && theirs[0].includes('What does "by and large" mean?'), theirs.join(' | '));
 await page.click('#rail-chat-list button[data-id="railchat0001"]');
@@ -300,7 +302,7 @@ const lp = await lap.newPage();
 lp.on('pageerror', (e) => errors.push(String(e)));
 await signIn(lp, user);
 await lp.goto(BASE + '#/read/' + b.id);
-await lp.waitForSelector('#toc');
+await lp.waitForSelector('#toc-list a');
 await lp.waitForFunction(() => getComputedStyle(document.querySelector('#toc')).opacity === '1');
 const g = await lp.evaluate(() => {
   const box = (s) => document.querySelector(s).getBoundingClientRect();

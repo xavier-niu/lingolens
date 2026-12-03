@@ -5,9 +5,10 @@ import { useApp, get, reduceMotion, type TocItem } from "@/app/store"
 import { useT } from "@/app/hooks"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 
-// Contents: the sections of a long text, with the one being read marked as the
-// reader scrolls. It floats beside the text when there's room to its right;
-// otherwise a round button at the bottom right opens it over the page.
+// Contents: the sections of a text, with the one being read marked as the
+// reader scrolls. It floats beside the text whenever there's room to its right
+// (saying so for a text without headings); otherwise a round button at the
+// bottom right opens it over the page, for a text with headings.
 
 const GAP = 40 // between the text and the list
 const EDGE = 16 // between the list and the window's edge (or Ask AI)
@@ -20,8 +21,9 @@ export function Contents() {
   const view = useApp((s) => s.view)
   const toc = useApp((s) => s.toc)
   const hint = useApp((s) => s.hint.shown)
-  const shown = view === "reader" && toc.length > 0
-  const place = useRoomBeside(view === "reader", shown)
+  const reading = view === "reader"
+  const place = useRoomBeside(reading)
+  const shown = reading && (!!place || toc.length > 0)
   const [current, pinCurrent] = useCurrentSection(shown ? toc : null)
   const [open, setOpen] = React.useState(false)
   const list = React.useRef<HTMLOListElement>(null)
@@ -56,7 +58,9 @@ export function Contents() {
         style={{ left: place.left, width: place.width }}
       >
         {title}
-        <SectionList toc={toc} current={current} onGo={go} listRef={list} className="min-h-0 flex-1" />
+        {toc.length
+          ? <SectionList toc={toc} current={current} onGo={go} listRef={list} className="min-h-0 flex-1" />
+          : <p id="toc-none" className="m-0 border-l py-[5px] pl-3.5 text-[13px] leading-snug text-muted-foreground">{t("toc.none")}</p>}
       </nav>
     )
   }
@@ -152,13 +156,13 @@ const inView = (box: HTMLElement, el: HTMLElement) => {
 const centred = (ol: HTMLElement, el: HTMLElement) => el.offsetTop - (ol.clientHeight - el.offsetHeight) / 2
 
 // Where the text goes, and where the list fits to the right of it, clear of
-// the Ask AI sidebar (null when it doesn't, or there's no list). The text is
-// centred in the window, as if the left sidebar weren't there, when it can be
-// without coming closer to the sidebar than the page's margin; otherwise as
-// near the centre as it can. The list goes beside it if there's room;
-// otherwise, as on a documentation site, the text moves left to make room
-// (centred between the page's left edge, or the left sidebar, and the list).
-function useRoomBeside(reading: boolean, on: boolean) {
+// the Ask AI sidebar (null when it doesn't). The text is centred in the
+// window, as if the left sidebar weren't there, when it can be without coming
+// closer to the sidebar than the page's margin; otherwise as near the centre
+// as it can. The list goes beside it if there's room; otherwise, as on a
+// documentation site, the text moves left to make room (centred between the
+// page's left edge, or the left sidebar, and the list).
+function useRoomBeside(reading: boolean) {
   const drawer = useApp((s) => s.drawer)
   const [place, setPlace] = React.useState<{ left: number; width: number } | null>(null)
   React.useLayoutEffect(() => {
@@ -181,9 +185,7 @@ function useRoomBeside(reading: boolean, on: boolean) {
       let left = centred
       let next: { left: number; width: number } | null = null
       const room = Math.floor(edge - (centred + width) - GAP - EDGE)
-      if (!on) {
-        // just the text
-      } else if (room >= MIN_WIDTH) {
+      if (room >= MIN_WIDTH) {
         next = { left: Math.round(centred + width + GAP), width: Math.min(room, MAX_WIDTH) }
       } else {
         const most = Math.floor(edge - start - width - GAP - EDGE)
@@ -211,8 +213,8 @@ function useRoomBeside(reading: boolean, on: boolean) {
       column.style.marginLeft = ""
       document.body.style.removeProperty("--text-mid")
     }
-  }, [reading, on, drawer])
-  return on ? place : null
+  }, [reading, drawer])
+  return reading ? place : null
 }
 
 // The section being read: the last heading above the reading line, or at the

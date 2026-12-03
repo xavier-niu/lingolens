@@ -194,7 +194,7 @@ check('book title from the EPUB', (await page.textContent('#book-title')) === 'T
 check('all five chapters', (await page.$$('#article h2')).length === 5);
 
 // ---- Contents: beside the text, marking the chapter being read
-await page.waitForSelector('#toc');
+await page.waitForSelector('#toc-list a');
 await page.waitForFunction(() => getComputedStyle(document.querySelector('#toc')).opacity === '1'); // it fades in
 check('Contents shown beside the text for a book with chapters', (await page.getAttribute('#toc', 'data-mode')) === 'beside' && !(await page.$('#btn-toc')));
 const tocBox = () => page.evaluate(() => {
@@ -352,7 +352,7 @@ const openMs = Date.now() - t0;
 const words = await page.evaluate(() => fetch('/api/books').then((r) => r.json()).then((b) => b.find((x) => x.title === 'A Very Long Novel').words));
 check('long book imported and opened', words > 150000, `${words} words in ${openMs} ms`);
 check('…in reasonable time', openMs < 8000, `${openMs} ms`);
-await page.waitForSelector('#toc');
+await page.waitForSelector('#toc-list a');
 check('60 chapters in Contents', (await page.$$('#toc-list a')).length === 60);
 await page.$eval('#article h2 >> nth=44', (h) => h.scrollIntoView({ block: 'start' }));
 await page.waitForTimeout(600); // the list scrolls smoothly to the chapter
