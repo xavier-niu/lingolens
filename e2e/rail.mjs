@@ -193,6 +193,8 @@ await page.keyboard.press('Escape');
 
 r = await layout(page);
 check('reader: the text sits clear of the sidebar', r.colLeft >= r.railRight + 16 && r.scrollW <= r.vw, JSON.stringify(r));
+const mid = await page.evaluate(() => { const c = document.querySelector('#reader-view').getBoundingClientRect(); return { left: c.left, right: document.documentElement.clientWidth - c.right }; });
+check('reader: …and in the middle of the window, not of the space beside the sidebar', Math.abs(mid.left - mid.right) <= 2, JSON.stringify(mid));
 check('reader: contents still float beside the text', await page.isVisible('#toc[data-mode="beside"]'));
 
 // Statistics at the foot, above the account.

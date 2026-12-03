@@ -21,7 +21,7 @@ export function Contents() {
   const toc = useApp((s) => s.toc)
   const hint = useApp((s) => s.hint.shown)
   const shown = view === "reader" && toc.length > 0
-  const place = useRoomBeside(shown)
+  const place = useRoomBeside(view === "reader", shown)
   const [current, pinCurrent] = useCurrentSection(shown ? toc : null)
   const [open, setOpen] = React.useState(false)
   const list = React.useRef<HTMLOListElement>(null)
@@ -151,43 +151,51 @@ const inView = (box: HTMLElement, el: HTMLElement) => {
 // The scroll that puts el (a link in the list) in the middle of the list.
 const centred = (ol: HTMLElement, el: HTMLElement) => el.offsetTop - (ol.clientHeight - el.offsetHeight) / 2
 
-// Where the list fits to the right of the text, clear of the Ask AI sidebar;
-// null when it doesn't. Beside the centred text if there's room; otherwise, as
-// on a documentation site, the text moves left to make room (centred between
-// the page's left edge, or the left sidebar, and the list).
-function useRoomBeside(on: boolean) {
+// Where the text goes, and where the list fits to the right of it, clear of
+// the Ask AI sidebar (null when it doesn't, or there's no list). The text is
+// centred in the window, as if the left sidebar weren't there, when it can be
+// without coming closer to the sidebar than the page's margin; otherwise as
+// near the centre as it can. The list goes beside it if there's room;
+// otherwise, as on a documentation site, the text moves left to make room
+// (centred between the page's left edge, or the left sidebar, and the list).
+function useRoomBeside(reading: boolean, on: boolean) {
   const drawer = useApp((s) => s.drawer)
   const [place, setPlace] = React.useState<{ left: number; width: number } | null>(null)
   React.useLayoutEffect(() => {
-    if (!on) return
+    if (!reading) return
     const column = document.getElementById("reader-view")!
     const main = document.getElementById("main")!
     const measure = () => {
       // Measured from the page, not the text, which this moves.
       const m = main.getBoundingClientRect()
       const cs = getComputedStyle(main)
-      const start = m.left + parseFloat(cs.paddingLeft)
+      const pad = parseFloat(cs.paddingLeft)
+      const start = m.left + pad
       const end = m.right - parseFloat(cs.paddingRight)
       const width = Math.min(parseFloat(getComputedStyle(column).maxWidth) || column.offsetWidth, end - start)
       let edge = document.documentElement.clientWidth
       if (get().drawer === "open" && edge >= 640) edge -= Math.min(440, edge)
 
-      const centredRight = start + (end - start + width) / 2
+      // The page from the window's left edge, with its margins: its middle.
+      const centred = Math.min(Math.max(start, (pad + end - width) / 2), end - width)
+      let left = centred
       let next: { left: number; width: number } | null = null
-      let shift = ""
-      const room = Math.floor(edge - centredRight - GAP - EDGE)
-      if (room >= MIN_WIDTH) {
-        next = { left: Math.round(centredRight + GAP), width: Math.min(room, MAX_WIDTH) }
+      const room = Math.floor(edge - (centred + width) - GAP - EDGE)
+      if (!on) {
+        // just the text
+      } else if (room >= MIN_WIDTH) {
+        next = { left: Math.round(centred + width + GAP), width: Math.min(room, MAX_WIDTH) }
       } else {
         const most = Math.floor(edge - start - width - GAP - EDGE)
         if (most >= MIN_WIDTH) {
           const w = Math.min(most, MAX_WIDTH)
-          const left = edge - EDGE - w
-          next = { left: Math.round(left), width: w }
-          shift = `${Math.round(Math.max(0, (left - GAP - start - width) / 2))}px`
+          const listLeft = edge - EDGE - w
+          next = { left: Math.round(listLeft), width: w }
+          left = start + Math.max(0, (listLeft - GAP - start - width) / 2)
         }
       }
-      column.style.marginLeft = shift
+      column.style.marginLeft = `${Math.round(left - start)}px`
+      document.body.style.setProperty("--text-mid", `${Math.round(left + width / 2)}px`)
       setPlace((p) => (p?.left === next?.left && p?.width === next?.width ? p : next))
     }
     measure()
@@ -201,8 +209,9 @@ function useRoomBeside(on: boolean) {
       ro.disconnect()
       window.removeEventListener("resize", measure)
       column.style.marginLeft = ""
+      document.body.style.removeProperty("--text-mid")
     }
-  }, [on, drawer])
+  }, [reading, on, drawer])
   return on ? place : null
 }
 

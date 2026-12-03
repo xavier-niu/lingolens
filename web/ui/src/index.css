@@ -422,7 +422,7 @@ body[data-rail] main { padding-top: 16px; }
   body[data-bare] main { padding-top: 12px; }
 }
 .banner-slot { margin-left: var(--rail); }
-body[data-rail] .hint { left: calc(50% + var(--rail) / 2); }
+body[data-rail] .hint { left: var(--text-mid, calc(50% + var(--rail) / 2)); } /* under the text (contents.tsx) */
 /* Slid in over the page (phones, tablets). */
 .rail-slid { animation: rail-in .22s cubic-bezier(.2, .8, .2, 1); }
 .rail-backdrop { animation: fade-in .2s ease-out; }
