@@ -1,4 +1,4 @@
-package llm
+package provider
 
 import (
 	"context"
@@ -78,7 +78,7 @@ func TestOpenAIErrors(t *testing.T) {
 	_, err := c.CompleteJSON(context.Background(), "s", "u", nil)
 	var le *Error
 	if !errors.As(err, &le) || le.Status != 401 {
-		t.Fatalf("want 401 llm.Error, got %v", err)
+		t.Fatalf("want 401 provider.Error, got %v", err)
 	}
 }
 

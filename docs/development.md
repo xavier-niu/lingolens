@@ -28,7 +28,7 @@ Components come from shadcn/ui and live in `web/ui/src/components/ui`, as code t
 
 | Command | Runs |
 |---|---|
-| `make test` | `go vet` and the Go unit and integration tests (store, importer, LLM clients, HTTP API); run `make ui` first for the service-worker check |
+| `make test` | `go vet` and the Go unit and integration tests (store, importer, provider clients, HTTP API); run `make ui` first for the service-worker check |
 | `make ui` | Type-checks and builds the web app into `web/dist` |
 | `make e2e` | Browser tests with local Node 20+ and Playwright's Chromium (first time on Linux: `cd e2e && npx playwright install-deps chromium`) |
 | `make e2e-docker` | The same browser tests inside Playwright's Docker image (the web app builds with local Node, or in Node's image) |
@@ -41,7 +41,7 @@ The browser tests build the server, start it on a free port with a throwaway dat
 cmd/lingolens/        main: serve, and the `user` subcommands
 internal/store/       SQLite: users, sessions, agent tokens, books, known words, settings; API-key encryption; Markdown detection
 internal/levels/      CEFR levels, per-level annotation guidance, and the words each level knows (words.txt, from genwords.go)
-internal/llm/         provider adapters (OpenAI-compatible via net/http, Anthropic via the Go SDK)
+internal/provider/    model adapters for the user's own key (OpenAI-compatible via net/http, Anthropic via the Go SDK, the fake model)
 internal/annotate/    prompts, chunking, alignment of LLM output to exact offsets, caches, lookup
 internal/importer/    web-page (readability + SSRF-safe fetcher, or a page the bookmarklet sent) and EPUB import, HTML → Markdown (PDFs are read in the browser: web/ui/src/lib/pdftext.js)
 internal/server/      HTTP handlers, sessions, CSRF guard, sign-in throttling, NDJSON streaming, chat prompt

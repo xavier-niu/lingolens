@@ -17,7 +17,7 @@ import (
 	"sync"
 
 	"github.com/xavier-niu/lingolens/internal/levels"
-	"github.com/xavier-niu/lingolens/internal/llm"
+	"github.com/xavier-niu/lingolens/internal/provider"
 )
 
 const (
@@ -115,21 +115,21 @@ func NewService() *Service {
 	return &Service{cache: newLRU(20000), entries: map[string]*Entry{}}
 }
 
-func cacheKey(cfg llm.Config, lv levels.Level, text string) string {
+func cacheKey(cfg provider.Config, lv levels.Level, text string) string {
 	h := sha256.Sum256([]byte(strings.Join(
 		[]string{PromptVersion, cfg.Kind, cfg.BaseURL, cfg.Model, lv.ID, text}, "\x1f")))
 	return hex.EncodeToString(h[:])
 }
 
-func (s *Service) annotateChunk(ctx context.Context, client llm.Client, cfg llm.Config, lv levels.Level, chunk []Segment) (map[string][]Item, error) {
+func (s *Service) annotateChunk(ctx context.Context, client provider.Client, cfg provider.Config, lv levels.Level, chunk []Segment) (map[string][]Item, error) {
 	if cfg.Kind == "fake" {
 		out := map[string][]Item{}
 		in := 0
 		for _, seg := range chunk {
 			out[seg.ID] = fakeItems(seg.Text, lv)
-			in += llm.EstimateTokens(seg.Text)
+			in += provider.EstimateTokens(seg.Text)
 		}
-		llm.Record(ctx, llm.Usage{Input: in, Cached: 900, Output: 40 * len(chunk)}) // as if a real model, its instructions cached
+		provider.Record(ctx, provider.Usage{Input: in, Cached: 900, Output: 40 * len(chunk)}) // as if a real model, its instructions cached
 		return out, nil
 	}
 	raw, err := client.CompleteJSON(ctx, SystemPrompt(lv), UserPrompt(chunk), Schema)
@@ -143,7 +143,7 @@ func (s *Service) annotateChunk(ctx context.Context, client llm.Client, cfg llm.
 		} `json:"segments"`
 	}
 	if err := json.Unmarshal(raw, &resp); err != nil {
-		return nil, &llm.Error{Msg: "The model returned JSON in an unexpected shape.", Status: http.StatusBadGateway}
+		return nil, &provider.Error{Msg: "The model returned JSON in an unexpected shape.", Status: http.StatusBadGateway}
 	}
 	out := make(map[string][]Item, len(resp.Segments))
 	for _, sg := range resp.Segments {
@@ -167,7 +167,7 @@ func dropKnown(items []Item, lv levels.Level) []Item {
 
 // Stream annotates segments and calls emit for each result, in completion order.
 // emit is always called from the calling goroutine.
-func (s *Service) Stream(ctx context.Context, client llm.Client, cfg llm.Config, lv levels.Level, segs []Segment, emit func(Result) error) error {
+func (s *Service) Stream(ctx context.Context, client provider.Client, cfg provider.Config, lv levels.Level, segs []Segment, emit func(Result) error) error {
 	var pending []Segment
 	for _, seg := range segs {
 		if strings.TrimSpace(seg.Text) == "" {
@@ -217,7 +217,7 @@ func (s *Service) Stream(ctx context.Context, client llm.Client, cfg llm.Config,
 				return ctx.Err()
 			}
 			res := Result{Error: r.err.Error(), Status: http.StatusBadGateway}
-			var le *llm.Error
+			var le *provider.Error
 			if errors.As(r.err, &le) {
 				res.Status = le.Status
 			}

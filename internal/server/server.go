@@ -17,7 +17,7 @@ import (
 	"github.com/xavier-niu/lingolens/internal/annotate"
 	"github.com/xavier-niu/lingolens/internal/importer"
 	"github.com/xavier-niu/lingolens/internal/levels"
-	"github.com/xavier-niu/lingolens/internal/llm"
+	"github.com/xavier-niu/lingolens/internal/provider"
 	"github.com/xavier-niu/lingolens/internal/store"
 )
 
@@ -189,9 +189,9 @@ func (s *Server) handleAnnotate(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("Text is too long (%d characters, max %d).", total, maxTotalChars))
 		return
 	}
-	client, cfg, err := s.llmClient(r)
+	client, cfg, err := s.providerClient(r)
 	if err != nil {
-		writeLLMError(w, err)
+		writeProviderError(w, err)
 		return
 	}
 
@@ -229,16 +229,16 @@ func (s *Server) handleLookup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.Sentence = clipAround(strings.TrimSpace(req.Sentence), req.Term, 600)
-	client, cfg, err := s.llmClient(r)
+	client, cfg, err := s.providerClient(r)
 	if err != nil {
-		writeLLMError(w, err)
+		writeProviderError(w, err)
 		return
 	}
 	ctx, meter := s.bookMeter(r, req.Book)
 	entry, err := s.annotator.Lookup(ctx, client, cfg, levels.Get(req.Level), req.Term, req.Sentence)
 	tokens := meter.save()
 	if err != nil {
-		writeLLMError(w, err)
+		writeProviderError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, struct {
@@ -248,11 +248,11 @@ func (s *Server) handleLookup(w http.ResponseWriter, r *http.Request) {
 }
 
 type chatRequest struct {
-	Book      string        `json:"book"`
-	Level     string        `json:"level"`
-	Passage   string        `json:"passage"`
-	Selection string        `json:"selection"`
-	Messages  []llm.Message `json:"messages"`
+	Book      string             `json:"book"`
+	Level     string             `json:"level"`
+	Passage   string             `json:"passage"`
+	Selection string             `json:"selection"`
+	Messages  []provider.Message `json:"messages"`
 }
 
 func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
@@ -264,9 +264,9 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, msg)
 		return
 	}
-	client, _, err := s.llmClient(r)
+	client, _, err := s.providerClient(r)
 	if err != nil {
-		writeLLMError(w, err)
+		writeProviderError(w, err)
 		return
 	}
 	nd := newNDJSON(w)
@@ -277,7 +277,7 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 	})
 	if err != nil && r.Context().Err() == nil {
 		status := http.StatusBadGateway
-		var le *llm.Error
+		var le *provider.Error
 		if errors.As(err, &le) {
 			status = le.Status
 		}
@@ -292,7 +292,7 @@ type meter struct {
 	r    *http.Request
 	book string
 	mu   sync.Mutex
-	used llm.Usage
+	used provider.Usage
 }
 
 // bookMeter returns a context that counts the tokens spent under it towards
@@ -302,7 +302,7 @@ func (s *Server) bookMeter(r *http.Request, book string) (context.Context, *mete
 	if m.book == "" || len(m.book) > 100 {
 		return r.Context(), m
 	}
-	return llm.WithMeter(r.Context(), func(u llm.Usage) {
+	return provider.WithMeter(r.Context(), func(u provider.Usage) {
 		m.mu.Lock()
 		m.used.Input += u.Input
 		m.used.Cached += u.Cached
@@ -317,7 +317,7 @@ func (m *meter) save() *store.BookTokens {
 	m.mu.Lock()
 	used := m.used
 	m.mu.Unlock()
-	if used == (llm.Usage{}) {
+	if used == (provider.Usage{}) {
 		return nil
 	}
 	// Spent even if the reader left: count it all the same.
@@ -415,8 +415,8 @@ func writeError(w http.ResponseWriter, status int, msg string) {
 	writeJSON(w, status, map[string]any{"error": msg})
 }
 
-func writeLLMError(w http.ResponseWriter, err error) {
-	var le *llm.Error
+func writeProviderError(w http.ResponseWriter, err error) {
+	var le *provider.Error
 	if errors.As(err, &le) {
 		writeError(w, le.Status, le.Msg)
 		return

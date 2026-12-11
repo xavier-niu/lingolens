@@ -18,7 +18,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # Go unit and integration tests (store, importer, LLM clients, HTTP API).
+  # Go unit and integration tests (store, importer, provider clients, HTTP API).
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 15

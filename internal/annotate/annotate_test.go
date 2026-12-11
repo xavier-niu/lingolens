@@ -7,7 +7,7 @@ import (
 	"unicode/utf16"
 
 	"github.com/xavier-niu/lingolens/internal/levels"
-	"github.com/xavier-niu/lingolens/internal/llm"
+	"github.com/xavier-niu/lingolens/internal/provider"
 )
 
 // js16 slices s by UTF-16 offsets, like JavaScript's String.prototype.slice.
@@ -92,8 +92,8 @@ func TestBuildChunks(t *testing.T) {
 
 func TestStreamFakeAndCache(t *testing.T) {
 	svc := NewService()
-	cfg := llm.Config{Kind: "fake"}
-	client, err := llm.New(cfg, true, nil)
+	cfg := provider.Config{Kind: "fake"}
+	client, err := provider.New(cfg, true, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -139,7 +139,7 @@ func (c stubLLM) CompleteJSON(context.Context, string, string, map[string]any) (
 	return []byte(c.answer), nil
 }
 
-func (stubLLM) StreamChat(context.Context, string, []llm.Message, func(string) error) error {
+func (stubLLM) StreamChat(context.Context, string, []provider.Message, func(string) error) error {
 	return nil
 }
 
@@ -155,7 +155,7 @@ func TestStreamDropsWordsTheLevelKnows(t *testing.T) {
 	]}]}`}
 	run := func(level string) []string {
 		var got []string
-		err := NewService().Stream(context.Background(), client, llm.Config{Kind: "stub"}, levels.Get(level),
+		err := NewService().Stream(context.Background(), client, provider.Config{Kind: "stub"}, levels.Get(level),
 			[]Segment{{"s0", text}}, func(r Result) error {
 				for _, a := range r.Annotations {
 					got = append(got, a.Text)

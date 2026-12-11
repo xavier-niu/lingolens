@@ -8,7 +8,7 @@ import (
 	"strings"
 
 	"github.com/xavier-niu/lingolens/internal/levels"
-	"github.com/xavier-niu/lingolens/internal/llm"
+	"github.com/xavier-niu/lingolens/internal/provider"
 )
 
 // Entry is a detailed, context-aware dictionary entry for one word or phrase,
@@ -87,12 +87,12 @@ Given a word or phrase and the sentence it appears in, return a concise, context
 Respond only with JSON.`, lv.ID, lv.Hint)
 }
 
-func lookupKey(cfg llm.Config, lv levels.Level, term, sentence string) string {
+func lookupKey(cfg provider.Config, lv levels.Level, term, sentence string) string {
 	return cacheKey(cfg, lv, "lookup\x1f"+strings.ToLower(term)+"\x1f"+sentence)
 }
 
 // Lookup returns a detailed entry for term as used in sentence.
-func (s *Service) Lookup(ctx context.Context, client llm.Client, cfg llm.Config, lv levels.Level, term, sentence string) (*Entry, error) {
+func (s *Service) Lookup(ctx context.Context, client provider.Client, cfg provider.Config, lv levels.Level, term, sentence string) (*Entry, error) {
 	key := lookupKey(cfg, lv, term, sentence)
 	s.mu.Lock()
 	cached, ok := s.entries[key]
@@ -109,7 +109,7 @@ func (s *Service) Lookup(ctx context.Context, client llm.Client, cfg llm.Config,
 			Senses:      []Sense{{POS: "v.", ZH: "另一义项", EN: "another sense"}},
 			Examples:    []Pair{{EN: "This is an example with " + term + ".", ZH: "这是一个例句。"}},
 		}
-		llm.Record(ctx, llm.Usage{Input: llm.EstimateTokens(sentence), Cached: 300, Output: 250}) // as if a real model, its instructions cached
+		provider.Record(ctx, provider.Usage{Input: provider.EstimateTokens(sentence), Cached: 300, Output: 250}) // as if a real model, its instructions cached
 	} else {
 		user, _ := json.Marshal(map[string]string{"term": term, "sentence": sentence})
 		raw, err := client.CompleteJSON(ctx, lookupSystemPrompt(lv), string(user), LookupSchema)
@@ -117,7 +117,7 @@ func (s *Service) Lookup(ctx context.Context, client llm.Client, cfg llm.Config,
 			return nil, err
 		}
 		if err := json.Unmarshal(raw, &entry); err != nil || strings.TrimSpace(entry.ZH) == "" {
-			return nil, &llm.Error{Msg: "The model returned an unexpected dictionary entry.", Status: http.StatusBadGateway}
+			return nil, &provider.Error{Msg: "The model returned an unexpected dictionary entry.", Status: http.StatusBadGateway}
 		}
 	}
 	entry.IPA = strings.Trim(strings.TrimSpace(entry.IPA), "/[]")

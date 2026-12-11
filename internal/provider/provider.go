@@ -1,13 +1,12 @@
-// Package llm implements bring-your-own-key LLM access.
+// Package provider runs the model with the user's own key, adapting the
+// providers it comes from to one interface for glosses, lookups and Ask AI.
 //
 // Provider kinds:
 //   - "openai":    any OpenAI-compatible Chat Completions API — OpenAI, DeepSeek,
 //     OpenRouter, LiteLLM proxy, Qwen, Moonshot, Ollama, vLLM, ...
 //   - "anthropic": Claude via the official Anthropic Go SDK.
 //   - "fake":      offline stand-in for development (only when explicitly enabled).
-//
-// API keys arrive with each request from the browser and are never stored or logged.
-package llm
+package provider
 
 import (
 	"bytes"
