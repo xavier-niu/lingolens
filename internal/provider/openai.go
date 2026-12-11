@@ -20,6 +20,12 @@ type openAIClient struct {
 	http *http.Client
 }
 
+// openRouter is whether it talks to OpenRouter, which routes among providers.
+// Other compatible APIs may refuse the fields only OpenRouter knows.
+func (c *openAIClient) openRouter() bool {
+	return strings.Contains(c.cfg.BaseURL, "openrouter.ai")
+}
+
 func (c *openAIClient) url() string {
 	base := strings.TrimRight(c.cfg.BaseURL, "/")
 	if base == "" {
@@ -32,6 +38,21 @@ func (c *openAIClient) url() string {
 }
 
 func (c *openAIClient) post(ctx context.Context, body map[string]any) (*http.Response, error) {
+	openRouter := c.openRouter()
+	if r := c.cfg.Routing; openRouter && r != nil && (r.Sort != "" || len(r.Order) > 0 || len(r.Ignore) > 0) {
+		// Another provider when the chosen one fails: steady over strict.
+		p := map[string]any{"allow_fallbacks": true}
+		if r.Sort != "" {
+			p["sort"] = r.Sort
+		}
+		if len(r.Order) > 0 {
+			p["order"] = r.Order
+		}
+		if len(r.Ignore) > 0 {
+			p["ignore"] = r.Ignore
+		}
+		body["provider"] = p
+	}
 	buf, _ := json.Marshal(body)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.url(), bytes.NewReader(buf))
 	if err != nil {
@@ -41,8 +62,12 @@ func (c *openAIClient) post(ctx context.Context, body map[string]any) (*http.Res
 	if c.cfg.APIKey != "" {
 		req.Header.Set("Authorization", "Bearer "+c.cfg.APIKey)
 	}
-	if strings.Contains(c.cfg.BaseURL, "openrouter.ai") {
+	if openRouter {
 		req.Header.Set("X-Title", "LingoLens")
+		// One conversation, one provider (while it's up): its cache holds the turns before.
+		if id := sessionOf(ctx); id != "" {
+			req.Header.Set("X-Session-Id", id)
+		}
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
@@ -107,6 +132,13 @@ func (c *openAIClient) StreamChat(ctx context.Context, system string, msgs []Mes
 	body := map[string]any{
 		"model": c.cfg.Model, "stream": true, "messages": messages,
 		"stream_options": map[string]bool{"include_usage": true}, // the cost, in a last chunk
+	}
+	// Claude caches only when asked: the conversation so far, for the turns
+	// after. Only Ask AI asks, since its turns repeat what came before; a
+	// gloss or lookup prompt is new each time, and caching it would only add
+	// the cost of writing it to the cache.
+	if c.openRouter() && strings.HasPrefix(c.cfg.Model, "anthropic/") {
+		body["cache_control"] = map[string]string{"type": "ephemeral"}
 	}
 	resp, err := c.post(ctx, body)
 	if err != nil {

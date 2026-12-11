@@ -35,6 +35,20 @@ Passwords are prompted without echo, read from stdin when piped, or taken from `
 
 Texts kept in a browser by older versions are moved into the account on its first sign-in.
 
+## Through OpenRouter
+
+A model on OpenRouter is often served by several providers, at different prices and speeds. With OpenRouter chosen, **Settings → AI Model** also shows:
+
+- **Provider routing**: *Balanced* leaves the choice to OpenRouter, which weighs price against reliability. You can also prefer the *lowest price*, the *fastest output*, or the provider *quickest to start*.
+- **Try first**: providers to use before any other, in order, by their OpenRouter slug (`deepinfra`, `novita`).
+- **Never use**: providers to leave out.
+
+If the provider chosen fails, OpenRouter uses the next one, so a request doesn't fail with it.
+
+Each Ask AI conversation stays with one provider: its requests carry the conversation as their session, so later questions go where the earlier ones are cached, and cost less. A list in *Try first* keeps every request on its first provider anyway. Claude models are told to cache Ask AI conversations, which they don't do on their own; most other models cache by themselves. Glosses and word lookups aren't cached this way, since each of their prompts is new.
+
+None of this is sent to other providers.
+
 ## Docker notes
 
 Inside the container, `localhost` refers to the container itself. To reach Ollama or LiteLLM running on the host, use `http://host.docker.internal:…` as the API address (add `--add-host=host.docker.internal:host-gateway` on Linux).

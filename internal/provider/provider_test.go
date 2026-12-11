@@ -217,3 +217,77 @@ func TestUsageIsMetered(t *testing.T) {
 		t.Errorf("anthropic used = %+v, want %+v", *used, want)
 	}
 }
+
+// Through OpenRouter: the routing chosen, the conversation's session, and a
+// cache mark for Claude, on Ask AI only. Elsewhere none of it.
+func TestOpenRouterRequest(t *testing.T) {
+	var body map[string]any
+	var session string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		body = nil
+		_ = json.Unmarshal(b, &body)
+		session = r.Header.Get("X-Session-Id")
+		if body["stream"] == true {
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = io.WriteString(w, "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\ndata: [DONE]\n\n")
+			return
+		}
+		_, _ = io.WriteString(w, `{"choices":[{"message":{"content":"{\"segments\":[]}"}}]}`)
+	}))
+	defer srv.Close()
+	ctx := WithSession(context.Background(), "lingolens-1-chat0001")
+	msgs := []Message{{Role: "user", Content: "hi"}}
+	chat := func(c *openAIClient) {
+		t.Helper()
+		if err := c.StreamChat(ctx, "sys", msgs, func(string) error { return nil }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	gloss := func(c *openAIClient) {
+		t.Helper()
+		if _, err := c.CompleteJSON(ctx, "sys", "text", nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// The path stands in for OpenRouter's host.
+	c := &openAIClient{cfg: Config{BaseURL: srv.URL + "/openrouter.ai/api/v1", Model: "anthropic/claude-sonnet-5.5",
+		Routing: &Routing{Sort: "price", Ignore: []string{"flaky"}}}, http: srv.Client()}
+	chat(c)
+	p, _ := body["provider"].(map[string]any)
+	if p["sort"] != "price" || p["allow_fallbacks"] != true || p["order"] != nil || len(p["ignore"].([]any)) != 1 {
+		t.Errorf("chat provider: %v", body["provider"])
+	}
+	if cc, _ := body["cache_control"].(map[string]any); cc["type"] != "ephemeral" {
+		t.Errorf("chat cache_control: %v", body["cache_control"])
+	}
+	if session != "lingolens-1-chat0001" {
+		t.Errorf("chat session: %q", session)
+	}
+
+	// Glosses and lookups are routed the same, but not marked for the cache:
+	// each prompt is new, so writing it there would only cost more.
+	gloss(c)
+	if p, _ := body["provider"].(map[string]any); p["sort"] != "price" || body["cache_control"] != nil {
+		t.Errorf("gloss: %v %v", body["provider"], body["cache_control"])
+	}
+
+	// No routing chosen, another model: OpenRouter's own choice, its cache by itself.
+	c.cfg.Routing, c.cfg.Model = nil, "deepseek/deepseek-chat"
+	chat(c)
+	if body["provider"] != nil || body["cache_control"] != nil || session != "lingolens-1-chat0001" {
+		t.Errorf("plain: %v %v %q", body["provider"], body["cache_control"], session)
+	}
+
+	// Not OpenRouter: none of it, for chats or glosses.
+	c.cfg = Config{BaseURL: srv.URL + "/v1", Model: "anthropic/claude", Routing: &Routing{Sort: "price", Order: []string{"a"}}}
+	chat(c)
+	if body["provider"] != nil || body["cache_control"] != nil || session != "" {
+		t.Errorf("elsewhere, chat: %v %v %q", body["provider"], body["cache_control"], session)
+	}
+	gloss(c)
+	if body["provider"] != nil || body["cache_control"] != nil || session != "" {
+		t.Errorf("elsewhere, gloss: %v %v %q", body["provider"], body["cache_control"], session)
+	}
+}

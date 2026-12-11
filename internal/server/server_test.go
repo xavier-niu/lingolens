@@ -10,9 +10,11 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
+	"net/url"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -27,7 +29,9 @@ type env struct {
 	st  *store.Store
 }
 
-func newEnv(t *testing.T) *env {
+// newEnv starts a server on a fresh store; setup, if given, adjusts the
+// server before it starts.
+func newEnv(t *testing.T, setup ...func(*Server)) *env {
 	t.Helper()
 	st, err := store.Open(filepath.Join(t.TempDir(), "t.db"), bytes.Repeat([]byte{1}, 32))
 	if err != nil {
@@ -35,7 +39,11 @@ func newEnv(t *testing.T) *env {
 	}
 	t.Cleanup(func() { st.Close() })
 	static := fstest.MapFS{"index.html": {Data: []byte("<!doctype html><title>LingoLens</title>")}}
-	srv := httptest.NewServer(New(Options{Store: st, Static: static, AllowFake: true, AllowPrivateFetch: true}).Handler())
+	server := New(Options{Store: st, Static: static, AllowFake: true, AllowPrivateFetch: true})
+	for _, f := range setup {
+		f(server)
+	}
+	srv := httptest.NewServer(server.Handler())
 	t.Cleanup(srv.Close)
 	return &env{srv, st}
 }
@@ -429,6 +437,114 @@ func TestChatStreams(t *testing.T) {
 	}
 	if !strings.Contains(text.String(), "这是什么意思？") || events[len(events)-1]["type"] != "done" {
 		t.Fatalf("unexpected chat output %q", text.String())
+	}
+}
+
+// toUpstream sends the server's model calls to upstream, whatever host they
+// name (OpenRouter's, here).
+type toUpstream struct{ url *url.URL }
+
+func (u toUpstream) RoundTrip(r *http.Request) (*http.Response, error) {
+	r = r.Clone(r.Context())
+	r.URL.Scheme, r.URL.Host = u.url.Scheme, u.url.Host
+	return http.DefaultTransport.RoundTrip(r)
+}
+
+// Through OpenRouter: the routing saved in Settings (checked and tidied),
+// sent with every call; Ask AI's conversation as its session, and its cache
+// mark for Claude. A gloss has neither.
+func TestOpenRouterRouting(t *testing.T) {
+	type call struct {
+		body    map[string]any
+		session string
+	}
+	var mu sync.Mutex
+	var calls []call
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		mu.Lock()
+		calls = append(calls, call{body, r.Header.Get("X-Session-Id")})
+		mu.Unlock()
+		if body["stream"] == true {
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = io.WriteString(w, "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\ndata: [DONE]\n\n")
+			return
+		}
+		_, _ = io.WriteString(w, `{"choices":[{"message":{"content":"{\"segments\":[]}"}}]}`)
+	}))
+	defer up.Close()
+	upURL, _ := url.Parse(up.URL)
+	e := newEnv(t, func(s *Server) { s.http = &http.Client{Transport: toUpstream{upURL}} })
+	c := e.signIn(t, "a@example.com", false)
+
+	model := func(routing any) *http.Response {
+		return e.do(t, c, "PUT", "/api/me/model", map[string]any{
+			"preset": "openrouter", "kind": "openai", "base_url": "https://openrouter.ai/api/v1",
+			"model": "anthropic/claude-sonnet-5.5", "api_key": "sk-or-test", "routing": routing,
+		})
+	}
+	for _, bad := range []map[string]any{
+		{"sort": "cheapest"},
+		{"order": []string{"deep infra"}},
+		{"ignore": []string{"a,b"}},
+		{"order": strings.Fields("a b c d e f g h i j k l m n o p q r s t u")},
+	} {
+		if got := status(t, model(bad)); got != 400 {
+			t.Errorf("routing %v -> %d, want 400", bad, got)
+		}
+	}
+	type settings struct {
+		Model struct {
+			Providers map[string]struct {
+				Routing *store.Routing `json:"routing"`
+			} `json:"providers"`
+		} `json:"model"`
+	}
+	if got := status(t, model(map[string]any{"sort": " Price ", "order": []string{" DeepInfra", "deepinfra", "novita", ""}, "ignore": []string{"flaky"}})); got != 200 {
+		t.Fatalf("save routing: %d", got)
+	}
+	saved := decodeJSON[settings](t, e.do(t, c, "GET", "/api/me", nil)).Model.Providers["openrouter"].Routing
+	if saved == nil || saved.Sort != "price" || strings.Join(saved.Order, ",") != "deepinfra,novita" || strings.Join(saved.Ignore, ",") != "flaky" {
+		t.Fatalf("saved routing: %+v", saved)
+	}
+
+	events := readEvents(t, e.do(t, c, "POST", "/api/chat", map[string]any{
+		"chat": "chat0001abc", "level": "B2", "passage": "By and large, it worked.", "selection": "by and large",
+		"messages": []map[string]string{{"role": "user", "content": "What does it mean?"}},
+	}))
+	if events[len(events)-1]["type"] != "done" || len(calls) != 1 {
+		t.Fatalf("chat: %v, %d calls", events, len(calls))
+	}
+	chat := calls[0]
+	p, _ := chat.body["provider"].(map[string]any)
+	if p["sort"] != "price" || p["allow_fallbacks"] != true || len(p["order"].([]any)) != 2 {
+		t.Errorf("chat provider: %v", chat.body["provider"])
+	}
+	if cc, _ := chat.body["cache_control"].(map[string]any); cc["type"] != "ephemeral" {
+		t.Errorf("chat cache_control: %v", chat.body["cache_control"])
+	}
+	if !strings.HasPrefix(chat.session, "lingolens-") || !strings.HasSuffix(chat.session, "-chat0001abc") {
+		t.Errorf("chat session: %q", chat.session)
+	}
+
+	readEvents(t, e.do(t, c, "POST", "/api/annotate", map[string]any{
+		"level": "B1", "segments": []map[string]string{{"id": "s0", "text": "By and large, extraordinary results take time."}},
+	}))
+	if len(calls) != 2 {
+		t.Fatalf("annotate: %d calls", len(calls))
+	}
+	gloss := calls[1]
+	if p, _ := gloss.body["provider"].(map[string]any); p["sort"] != "price" || gloss.body["cache_control"] != nil || gloss.session != "" {
+		t.Errorf("gloss: %v %v %q", gloss.body["provider"], gloss.body["cache_control"], gloss.session)
+	}
+
+	// Saved without routing, the choice is OpenRouter's again.
+	if got := status(t, model(map[string]any{"sort": "", "order": []string{}})); got != 200 {
+		t.Fatalf("clear routing: %d", got)
+	}
+	if saved := decodeJSON[settings](t, e.do(t, c, "GET", "/api/me", nil)).Model.Providers["openrouter"].Routing; saved != nil {
+		t.Errorf("cleared routing: %+v", saved)
 	}
 }
 

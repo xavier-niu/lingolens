@@ -345,6 +345,7 @@ export async function sendChat(question: string) {
   let error = ""
   try {
     const events = await postStream("/api/chat", {
+      chat: chat.id, // through OpenRouter, keeps the conversation on one provider (its cache)
       book: chat.bookId, level: getLevel(), passage: chat.passage, selection: chat.selection,
       messages: chat.messages.slice(-MAX_SENT_MESSAGES),
     }, ctl.signal)

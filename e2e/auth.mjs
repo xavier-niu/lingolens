@@ -93,6 +93,27 @@ await page.click('#s-key-remove');
 await page.waitForFunction(() => document.querySelector('#s-status').textContent === 'Key removed.');
 check('key can be removed', !(await page.isVisible('#s-key-remove')));
 
+// ---- OpenRouter: which of a model's providers it uses
+check('no provider routing for other providers', !(await page.isVisible('#s-routing')));
+await page.selectOption('#s-preset', 'openrouter');
+check('OpenRouter offers provider routing', await page.isVisible('#s-routing') && (await page.inputValue('#s-sort')) === '');
+await page.fill('#s-model', 'deepseek/deepseek-chat');
+await page.fill('#s-order', 'deep$infra');
+await page.click('#s-save');
+await page.waitForFunction(() => /slug/.test(document.querySelector('#s-status').textContent));
+check('a provider that isn\'t a slug is refused', true, await page.textContent('#s-status'));
+await page.selectOption('#s-sort', 'price');
+await page.fill('#s-order', 'DeepInfra, novita deepinfra');
+await page.fill('#s-ignore', 'flaky');
+await page.click('#s-save');
+await page.waitForFunction(() => document.querySelector('#s-status').textContent === 'Saved.');
+await page.reload();
+await page.waitForSelector('#settings-view:not([hidden])');
+const routing = await page.evaluate(() => ['#s-preset', '#s-sort', '#s-order', '#s-ignore'].map((s) => document.querySelector(s)?.value).join('|'));
+check('routing saved, tidied, and restored after reload', routing === 'openrouter|price|deepinfra, novita|flaky', routing);
+await page.fill('#s-base', 'https://api.example.com/v1');
+check('…and offered only with OpenRouter\'s address', !(await page.isVisible('#s-routing')));
+
 // ---- change password
 await page.fill('#pw-current', tempPw);
 await page.fill('#pw-new', 'my own password');

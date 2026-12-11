@@ -248,6 +248,7 @@ func (s *Server) handleLookup(w http.ResponseWriter, r *http.Request) {
 }
 
 type chatRequest struct {
+	Chat      string             `json:"chat"` // the conversation's id, as saved (chats.go)
 	Book      string             `json:"book"`
 	Level     string             `json:"level"`
 	Passage   string             `json:"passage"`
@@ -272,6 +273,11 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 	nd := newNDJSON(w)
 	system := ChatSystemPrompt(levels.Get(req.Level), req.Passage, req.Selection)
 	ctx, meter := s.bookMeter(r, req.Book)
+	if chatIDRe.MatchString(req.Chat) {
+		// Through OpenRouter, the conversation stays on one provider, whose
+		// cache holds its earlier turns.
+		ctx = provider.WithSession(ctx, fmt.Sprintf("lingolens-%d-%s", currentUser(r.Context()).ID, req.Chat))
+	}
 	err = client.StreamChat(ctx, system, req.Messages, func(delta string) error {
 		return nd.send(map[string]any{"type": "delta", "text": delta})
 	})

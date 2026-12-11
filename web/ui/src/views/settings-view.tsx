@@ -264,6 +264,10 @@ function ModelSection({ shown }: { shown: boolean }) {
   const [preset, setPreset] = React.useState("deepseek")
   const [base, setBase] = React.useState("")
   const [name, setName] = React.useState("")
+  // Through OpenRouter: how it picks among the model's providers.
+  const [sort, setSort] = React.useState("")
+  const [order, setOrder] = React.useState("")
+  const [ignore, setIgnore] = React.useState("")
   const [key, setKey] = React.useState("")
   const [showKey, setShowKey] = React.useState(false)
   const [msg, setMsg] = React.useState("")
@@ -275,6 +279,9 @@ function ModelSection({ shown }: { shown: boolean }) {
     setPreset(id)
     setBase(saved ? saved.base_url : p.base_url)
     setName(saved ? saved.model : p.model)
+    setSort(saved?.routing?.sort ?? "")
+    setOrder((saved?.routing?.order ?? []).join(", "))
+    setIgnore((saved?.routing?.ignore ?? []).join(", "))
     setKey("")
     setShowKey(false)
   }, [])
@@ -290,9 +297,12 @@ function ModelSection({ shown }: { shown: boolean }) {
   const p = PRESETS[preset]
   const hasKey = !!model?.has_key?.[preset]
   const fake = p.kind === "fake"
+  const openRouter = p.kind === "openai" && base.includes("openrouter.ai")
 
   const save = async (removeKey = false) => {
-    const body: Record<string, string> = { preset, kind: p.kind, base_url: base.trim(), model: name.trim() }
+    const body: Record<string, unknown> = { preset, kind: p.kind, base_url: base.trim(), model: name.trim() }
+    const slugs = (v: string) => v.split(/[,\s]+/).filter(Boolean)
+    if (openRouter) body.routing = { sort, order: slugs(order), ignore: slugs(ignore) }
     if (removeKey) body.api_key = ""
     else if (key.trim()) body.api_key = key.trim() // left empty: keep the saved key
     setBusy(true)
@@ -338,6 +348,35 @@ function ModelSection({ shown }: { shown: boolean }) {
               value={base} disabled={fake} onChange={(e) => setBase(e.target.value)}
             />
           </div>
+          {/* A model several providers serve: which one OpenRouter picks. */}
+          {openRouter && (
+            <div id="s-routing" className="grid gap-4 sm:grid-cols-2">
+              <div className="grid gap-2">
+                <Label htmlFor="s-sort">{t("settings.routing")}</Label>
+                <NativeSelect id="s-sort" name="sort" value={sort} onChange={(e) => setSort(e.target.value)} className="w-full [&_select]:h-10">
+                  <NativeSelectOption value="">{t("settings.routingBalanced")}</NativeSelectOption>
+                  <NativeSelectOption value="price">{t("settings.routingPrice")}</NativeSelectOption>
+                  <NativeSelectOption value="throughput">{t("settings.routingThroughput")}</NativeSelectOption>
+                  <NativeSelectOption value="latency">{t("settings.routingLatency")}</NativeSelectOption>
+                </NativeSelect>
+              </div>
+              <div className="grid gap-2">
+                <Label htmlFor="s-order">{t("settings.routingOrder")}</Label>
+                <Input
+                  id="s-order" name="order" autoComplete="off" spellCheck={false} className="h-10"
+                  placeholder={t("settings.routingSlugs")} value={order} onChange={(e) => setOrder(e.target.value)}
+                />
+              </div>
+              <div className="grid gap-2">
+                <Label htmlFor="s-ignore">{t("settings.routingIgnore")}</Label>
+                <Input
+                  id="s-ignore" name="ignore" autoComplete="off" spellCheck={false} className="h-10"
+                  placeholder={t("settings.routingOptional")} value={ignore} onChange={(e) => setIgnore(e.target.value)}
+                />
+              </div>
+              <p id="s-routing-note" className="m-0 self-end pb-1 text-[12.5px] leading-relaxed text-muted-foreground">{t("settings.routingNote")}</p>
+            </div>
+          )}
           <div className="grid gap-2">
             <Label htmlFor="s-key">{t("settings.key")}</Label>
             <div className="key-row flex items-center gap-2">
