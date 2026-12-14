@@ -167,7 +167,7 @@ export async function resumeChat(id: string) {
   }
   chats.current = {
     id: c.id, bookId: c.bookId, bookTitle: c.bookTitle, selection: c.selection, passage: c.passage,
-    messages: c.messages, asked: new Set(c.messages.filter((m: Message) => m.role === "user").map((m: Message) => m.content)), ctl: null,
+    messages: c.messages, model: c.model || "", asked: new Set(c.messages.filter((m: Message) => m.role === "user").map((m: Message) => m.content)), ctl: null,
     saved: true, turns: [], live: null, resume: null, draws: 0,
   }
   setHist({ items: null }) // its order changes once it's continued
@@ -181,7 +181,7 @@ function saveChat(chat: Chat) {
   chat.saved = true
   setHist({ items: null })
   api("PUT", `/api/chats/${encodeURIComponent(chat.id)}`, {
-    bookId: chat.bookId, selection: chat.selection, passage: chat.passage, messages,
+    bookId: chat.bookId, selection: chat.selection, passage: chat.passage, messages, model: chat.model || "",
   }).catch(() => { /* history is best effort */ })
 }
 
@@ -347,7 +347,8 @@ export async function sendChat(question: string) {
   try {
     const events = await postStream("/api/chat", {
       chat: chat.id, // through OpenRouter, keeps the conversation on one provider (its cache)
-      model: chat.model || "",
+      // The model it was asked of; the default once that one is deleted.
+      model: chat.model && get().model?.providers?.[chat.model] ? chat.model : "",
       book: chat.bookId, level: getLevel(), passage: chat.passage, selection: chat.selection,
       messages: chat.messages.slice(-MAX_SENT_MESSAGES),
     }, ctl.signal)

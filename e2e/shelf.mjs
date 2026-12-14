@@ -627,13 +627,22 @@ await mp.mouse.move(mb.x, mb.y); await mp.mouse.up();
 await mp.waitForSelector('#ask-fab:not([hidden])');
 await mp.click('#ask-fab');
 await mp.waitForSelector('#chat-model');
-const opts = await mp.$$eval('#chat-model option', (os) => os.map((o) => o.textContent));
-check('Ask AI offers the saved models, the default first chosen', opts.length === 2 && opts.includes('Second fake')
-  && (await mp.$eval('#chat-model', (x) => x.selectedOptions[0].textContent)).endsWith('(default)'), JSON.stringify(opts));
-await mp.selectOption('#chat-model', second);
+check('Ask AI shows the default model under the question box', ((await mp.textContent('#chat-model')) || '').trim().length > 0, await mp.textContent('#chat-model'));
+await mp.click('#chat-model');
+await mp.waitForSelector('#chat-model-pop [role=option]');
+const opts = await mp.$$eval('#chat-model-pop [role=option]', (os) => os.map((o) => [o.dataset.id, o.getAttribute('aria-selected'), !!o.querySelector('.model-default')]));
+check('…its list has the saved models, the default chosen and marked', opts.length === 2 && opts.some(([id, sel, def]) => id !== second && sel === 'true' && def)
+  && opts.some(([id, sel, def]) => id === second && sel === 'false' && !def) && await mp.isVisible('#chat-models-manage'), JSON.stringify(opts));
+await settled(mp, '#chat-model-pop');
+await mp.screenshot({ path: `${OUT}/d-chat-model-list.png` });
+await mp.click(`#chat-model-pop [data-id="${second}"]`);
+await mp.waitForSelector('#chat-model-pop', { state: 'detached' });
+check('…and picking one shows it', (await mp.textContent('#chat-model')) === 'Second fake', await mp.textContent('#chat-model'));
 const sent = mp.waitForRequest('**/api/chat');
+const kept = mp.waitForRequest((r) => r.method() === 'PUT' && r.url().includes('/api/chats/'));
 await mp.click('#chat-chips .chip');
 check('…and asks the one chosen', (await sent).postDataJSON().model === second);
+check('…and the conversation is saved with it, to go on with it', (await kept).postDataJSON().model === second);
 await mp.waitForFunction(() => document.querySelector('.msg.assistant:not(.pending)'));
 await mp.screenshot({ path: `${OUT}/d-chat-model.png` });
 const defaultNow = await mp.evaluate(() => fetch('/api/me').then((r) => r.json()).then((m) => m.model.active));

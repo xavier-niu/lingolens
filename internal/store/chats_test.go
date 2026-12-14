@@ -26,8 +26,8 @@ func TestChats(t *testing.T) {
 	if _, err := s.PutChat(ctx, u.ID, &Chat{ID: "chat-0002", BookID: book.ID, Selection: "habits", Messages: turn}); err != nil {
 		t.Fatal(err)
 	}
-	if c, err = s.PutChat(ctx, u.ID, &Chat{ID: "chat-0001", BookID: book.ID, Selection: "compound", Messages: more}); err != nil || c.Questions != 2 {
-		t.Fatalf("continue: %+v, %v", c, err)
+	if c, err = s.PutChat(ctx, u.ID, &Chat{ID: "chat-0001", BookID: book.ID, Selection: "compound", Messages: more, Model: "m-0123456789"}); err != nil || c.Questions != 2 || c.Model != "m-0123456789" {
+		t.Fatalf("continue, with another model: %+v, %v", c, err)
 	}
 	list, _ := s.ListChats(ctx, u.ID, "")
 	if len(list) != 2 || list[0].ID != "chat-0001" || list[0].Messages != nil || list[0].Passage != "" {

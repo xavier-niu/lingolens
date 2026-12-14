@@ -1,10 +1,12 @@
 import * as React from "react"
-import { ArrowDown, ArrowRight, ArrowUp, Check, ChevronDown, ChevronLeft, Copy, Cpu, History, Square, Trash2, X } from "lucide-react"
+import { ArrowDown, ArrowRight, ArrowUp, Check, ChevronDown, ChevronLeft, Copy, History, Square, Trash2, X } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { getLang } from "@/lib/i18n.js"
 import { renderMarkdown } from "@/lib/markdown"
 import { useApp, get, bumpChat, reduceMotion, type HistoryItem } from "@/app/store"
-import { modelName, savedModels } from "@/lib/presets"
+import { PRESETS, presetLabel, modelName, savedModels, type SavedModel } from "@/lib/presets"
+import { openSettingsAt } from "@/app/session"
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { useT } from "@/app/hooks"
 import {
   chats, chatUI, closeChat, deleteChat, historyItems, openConversation, resumeChat, sendChat, setHistScope, stopChat,
@@ -157,36 +159,69 @@ function HistoryList({ hidden }: { hidden: boolean }) {
 
 // ------------------------------------------------------------------ conversation
 
-// Which saved model answers this conversation: the default, unless chosen
-// here. Shown when there is more than one to choose.
+// Which saved model answers this conversation, under the question box: the
+// default, unless another is chosen here (as in Paylist's agent page). Its
+// list ends with a link to Settings, to add or change them.
 function ModelPicker({ chat }: { chat: Chat }) {
   const t = useT()
   const model = useApp((s) => s.model)
   const allowFake = useApp((s) => s.config.allow_fake)
+  const [open, setOpen] = React.useState(false)
   const list = savedModels(model?.providers).filter(([, m]) => m.kind !== "fake" || allowFake)
   const active = model?.active || ""
-  if (list.length < 2) return null
-  const value = chat.model && model?.providers?.[chat.model] ? chat.model : active
+  // The conversation's own model; the default once that one is deleted.
+  const current = chat.model && model?.providers?.[chat.model] ? chat.model : active
+  const conf = model?.providers?.[current]
+  if (!conf || !list.length) return null
+  const sub = (m: SavedModel, id: string) => {
+    const p = PRESETS[m.preset || id]
+    return [p ? presetLabel(p) : m.preset, m.kind === "fake" ? "" : m.model].filter(Boolean).join(" · ")
+  }
   return (
-    <label className="chat-model relative flex min-w-0 items-center gap-1 rounded-full px-2 text-[12px] text-muted-foreground transition-colors focus-within:ring-3 focus-within:ring-ring/35 hover:bg-accent hover:text-foreground">
-      <span className="sr-only">{t("chat.model")}</span>
-      <Cpu className="size-3.5 shrink-0" aria-hidden />
-      <select
-        id="chat-model"
-        value={value}
-        disabled={!!chat.ctl}
-        onChange={(e) => {
-          chat.model = e.target.value === active ? "" : e.target.value
-          bumpChat()
-        }}
-        className="h-6 max-w-[220px] min-w-0 cursor-pointer appearance-none truncate border-0 bg-transparent pr-4 outline-none [field-sizing:content]"
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <button
+          type="button" id="chat-model" disabled={!!chat.ctl}
+          aria-label={t("chat.model")} title={modelName(conf, current)}
+          className="chat-model flex h-6 max-w-[60%] min-w-0 items-center gap-1 rounded-full px-2 text-[12px] text-muted-foreground transition-colors outline-none hover:bg-accent hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/35 disabled:pointer-events-none disabled:opacity-60 aria-expanded:bg-accent aria-expanded:text-foreground"
+        >
+          <span className="truncate">{conf.name || (conf.kind === "fake" ? modelName(conf, current) : conf.model) || modelName(conf, current)}</span>
+          <ChevronDown className="size-3 shrink-0" aria-hidden />
+        </button>
+      </PopoverTrigger>
+      <PopoverContent
+        id="chat-model-pop" side="top" align="start" sideOffset={8} collisionPadding={12}
+        className="w-[min(320px,calc(100vw-32px))] gap-0 rounded-2xl p-1.5 shadow-(--elev-float)"
       >
-        {list.map(([id, m]) => (
-          <option key={id} value={id}>{id === active ? t("chat.modelDefault", { name: modelName(m, id) }) : modelName(m, id)}</option>
-        ))}
-      </select>
-      <ChevronDown className="pointer-events-none absolute right-2 size-3" aria-hidden />
-    </label>
+        <div role="listbox" aria-label={t("chat.model")} className="max-h-80 overflow-y-auto">
+          {list.map(([id, m]) => (
+            <button
+              key={id} type="button" role="option" data-id={id} aria-selected={id === current}
+              onClick={() => {
+                chat.model = id === active ? "" : id
+                bumpChat()
+                setOpen(false)
+              }}
+              className={cn("flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left outline-none hover:bg-accent focus-visible:bg-accent", id === current && "bg-accent")}
+            >
+              <Check className={cn("size-3.5 shrink-0", id !== current && "invisible")} aria-hidden />
+              <span className="grid min-w-0 flex-1">
+                <span className="truncate text-[14px]">{modelName(m, id)}</span>
+                {sub(m, id) !== modelName(m, id) && <span className="truncate text-[12px] text-muted-foreground">{sub(m, id)}</span>}
+              </span>
+              {id === active && <span className="model-default shrink-0 text-[12px] text-muted-foreground">{t("settings.default")}</span>}
+            </button>
+          ))}
+        </div>
+        <a
+          href="#/settings" id="chat-models-manage"
+          onClick={(e) => { e.preventDefault(); setOpen(false); openSettingsAt("set-model-h") }}
+          className="mt-1 block border-t px-2.5 pt-2 pb-1 text-[13px] text-muted-foreground hover:text-foreground"
+        >
+          {t("chat.manageModels")}
+        </a>
+      </PopoverContent>
+    </Popover>
   )
 }
 

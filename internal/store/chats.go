@@ -32,6 +32,9 @@ type Chat struct {
 	Selection string        `json:"selection"`
 	Passage   string        `json:"passage,omitempty"`
 	Messages  []ChatMessage `json:"messages,omitempty"`
+	// The saved model it was last asked of ("" for the default). Once that
+	// model is deleted, it goes on with the default.
+	Model string `json:"model,omitempty"`
 	// In lists: the first question and how many questions were asked.
 	Question  string `json:"question,omitempty"`
 	Questions int    `json:"questions"`
@@ -51,12 +54,12 @@ func summarize(c *Chat) {
 	}
 }
 
-const chatCols = `c.id, COALESCE(c.book_id, ''), COALESCE(b.title, ''), c.selection, c.passage, c.messages, c.created_at, c.updated_at`
+const chatCols = `c.id, COALESCE(c.book_id, ''), COALESCE(b.title, ''), c.selection, c.passage, c.messages, c.model, c.created_at, c.updated_at`
 
 func scanChat(row interface{ Scan(...any) error }) (*Chat, error) {
 	var c Chat
 	var msgs string
-	if err := row.Scan(&c.ID, &c.BookID, &c.BookTitle, &c.Selection, &c.Passage, &msgs, &c.CreatedAt, &c.UpdatedAt); err != nil {
+	if err := row.Scan(&c.ID, &c.BookID, &c.BookTitle, &c.Selection, &c.Passage, &msgs, &c.Model, &c.CreatedAt, &c.UpdatedAt); err != nil {
 		return nil, err
 	}
 	if err := json.Unmarshal([]byte(msgs), &c.Messages); err != nil {
@@ -126,11 +129,11 @@ func (s *Store) PutChat(ctx context.Context, userID int64, c *Chat) (*Chat, erro
 		}
 	}
 	t := time.Now().UTC().Format(chatTime)
-	if _, err := tx.ExecContext(ctx, `INSERT INTO chats (id, user_id, book_id, selection, passage, messages, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+	if _, err := tx.ExecContext(ctx, `INSERT INTO chats (id, user_id, book_id, selection, passage, messages, model, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (user_id, id) DO UPDATE SET book_id = excluded.book_id, selection = excluded.selection,
-			passage = excluded.passage, messages = excluded.messages, updated_at = excluded.updated_at`,
-		c.ID, userID, book, c.Selection, c.Passage, string(msgs), t, t); err != nil {
+			passage = excluded.passage, messages = excluded.messages, model = excluded.model, updated_at = excluded.updated_at`,
+		c.ID, userID, book, c.Selection, c.Passage, string(msgs), c.Model, t, t); err != nil {
 		return nil, err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM chats WHERE user_id = ? AND rowid NOT IN

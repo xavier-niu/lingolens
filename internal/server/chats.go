@@ -26,7 +26,12 @@ type chatSave struct {
 	Selection string              `json:"selection"`
 	Passage   string              `json:"passage"`
 	Messages  []store.ChatMessage `json:"messages"`
+	Model     string              `json:"model"` // the saved model asked; "" for the default
 }
+
+// savedModelRe is the shape of a saved model's id (store.NewModelID, or a
+// preset's name for one saved before there could be several).
+var savedModelRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,39}$`)
 
 func validateSavedChat(c *chatSave) string {
 	c.Selection = strings.TrimSpace(c.Selection)
@@ -34,6 +39,9 @@ func validateSavedChat(c *chatSave) string {
 		return fmt.Sprintf("The selection must be 1–%d characters.", maxSelectionChar)
 	}
 	c.Passage = clipAround(c.Passage, c.Selection, maxPassageChars)
+	if !savedModelRe.MatchString(c.Model) {
+		c.Model = "" // not a model's id: the default
+	}
 	n := len(c.Messages)
 	if n < 2 || n > maxSavedMessages || n%2 != 0 {
 		return fmt.Sprintf("A saved chat needs 1–%d questions, each with its answer.", maxSavedMessages/2)
@@ -86,7 +94,7 @@ func (s *Server) handlePutChat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c, err := s.opts.Store.PutChat(r.Context(), currentUser(r.Context()).ID, &store.Chat{
-		ID: id, BookID: req.BookID, Selection: req.Selection, Passage: req.Passage, Messages: req.Messages,
+		ID: id, BookID: req.BookID, Selection: req.Selection, Passage: req.Passage, Messages: req.Messages, Model: req.Model,
 	})
 	if err != nil {
 		s.internalError(w, err)

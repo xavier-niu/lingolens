@@ -173,6 +173,8 @@ var migrations = []string{
 		turnstile_secret    BLOB
 	);
 	INSERT INTO server_settings (id) VALUES (1);`,
+	// 13: the saved model a conversation was last asked of; '' for the default.
+	`ALTER TABLE chats ADD COLUMN model TEXT NOT NULL DEFAULT '';`,
 }
 
 func (s *Store) migrate(ctx context.Context) error {
