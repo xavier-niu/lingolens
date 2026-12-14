@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -229,11 +230,13 @@ func (s *Server) handleAnnotate(w http.ResponseWriter, r *http.Request) {
 	ctx, meter := s.bookMeter(r, req.Book)
 	err = s.annotator.Stream(ctx, client, cfg, lv, req.Segments, func(res annotate.Result) error {
 		if res.Error != "" {
+			s.logModelError(r, "glosses failed", cfg, res.Status, res.Error, "paragraphs", len(res.IDs))
 			return nd.send(map[string]any{"type": "error", "ids": res.IDs, "error": res.Error, "status": res.Status})
 		}
 		return nd.send(map[string]any{"type": "segment", "id": res.ID, "annotations": res.Annotations})
 	})
 	if err != nil && r.Context().Err() == nil {
+		s.logModelError(r, "glosses failed", cfg, http.StatusBadGateway, err.Error())
 		_ = nd.send(map[string]any{"type": "error", "error": err.Error()})
 	}
 	_ = nd.send(map[string]any{"type": "done", "bookTokens": meter.save()})
@@ -267,6 +270,14 @@ func (s *Server) handleLookup(w http.ResponseWriter, r *http.Request) {
 	entry, err := s.annotator.Lookup(ctx, client, cfg, levels.Get(req.Level), req.Term, req.Sentence)
 	tokens := meter.save()
 	if err != nil {
+		if r.Context().Err() == nil {
+			status := http.StatusBadGateway
+			var le *provider.Error
+			if errors.As(err, &le) {
+				status = le.Status
+			}
+			s.logModelError(r, "look-up failed", cfg, status, err.Error())
+		}
 		writeProviderError(w, err)
 		return
 	}
@@ -294,7 +305,7 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, msg)
 		return
 	}
-	client, _, err := s.providerClient(r)
+	client, cfg, err := s.providerClient(r)
 	if err != nil {
 		writeProviderError(w, err)
 		return
@@ -316,6 +327,7 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 		if errors.As(err, &le) {
 			status = le.Status
 		}
+		s.logModelError(r, "Ask AI failed", cfg, status, err.Error())
 		_ = nd.send(map[string]any{"type": "error", "error": err.Error(), "status": status})
 	}
 	_ = nd.send(map[string]any{"type": "done", "bookTokens": meter.save()})
@@ -486,4 +498,16 @@ func (n *ndjson) send(v any) error {
 		return err
 	}
 	return n.rc.Flush()
+}
+
+// logModelError notes a model call that failed, so the server's admin can see
+// why (docker logs), not only the browser that met it: which provider, model
+// and host, the status and the provider's message. Never the key or the text.
+func (s *Server) logModelError(r *http.Request, msg string, cfg provider.Config, status int, errMsg string, more ...any) {
+	host := ""
+	if u, err := url.Parse(cfg.BaseURL); err == nil {
+		host = u.Host
+	}
+	args := []any{"user", currentUser(r.Context()).ID, "kind", cfg.Kind, "model", cfg.Model, "host", host, "status", status, "err", errMsg}
+	s.opts.Logger.Warn(msg, append(args, more...)...)
 }

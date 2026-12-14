@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"math"
 	"net/http"
 	"net/http/cookiejar"
@@ -1251,5 +1252,61 @@ func TestChatHistory(t *testing.T) {
 	}
 	if list := decodeJSON[[]map[string]any](t, e.do(t, a, "GET", "/api/chats", nil)); len(list) != 0 {
 		t.Fatalf("after delete: %v", list)
+	}
+}
+
+// lockedBuffer is a log the server writes while the test reads it.
+type lockedBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (l *lockedBuffer) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *lockedBuffer) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
+}
+
+// A model call that fails is in the server's log with why, for its admin to
+// read, but not the key or the text being read.
+func TestModelErrorsLogged(t *testing.T) {
+	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusTooManyRequests)
+		io.WriteString(w, `{"error":{"message":"Slow down"}}`)
+	}))
+	defer model.Close()
+	var log lockedBuffer
+	e := newEnv(t, func(s *Server) {
+		s.http = &http.Client{}
+		s.opts.Logger = slog.New(slog.NewTextHandler(&log, nil))
+	})
+	c := e.signIn(t, "a@example.com", false)
+	status(t, e.do(t, c, "PUT", "/api/me/model", map[string]any{
+		"preset": "custom", "kind": "openai", "base_url": model.URL + "/v1", "model": "tiny-model", "api_key": "sk-secret-key",
+	}))
+	readEvents(t, e.do(t, c, "POST", "/api/annotate", map[string]any{
+		"segments": []map[string]string{{"id": "s0", "text": "Private reading matter here."}},
+	}))
+	readEvents(t, e.do(t, c, "POST", "/api/chat", map[string]any{
+		"passage": "Private reading matter here.", "selection": "matter",
+		"messages": []map[string]string{{"role": "user", "content": "意思？"}},
+	}))
+	got := log.String()
+	for _, want := range []string{`msg="glosses failed"`, `msg="Ask AI failed"`, "model=tiny-model", "status=429", "Slow down", "paragraphs=1", "host=127.0.0.1"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("log lacks %q:\n%s", want, got)
+		}
+	}
+	for _, never := range []string{"sk-secret-key", "Private reading", "意思"} {
+		if strings.Contains(got, never) {
+			t.Errorf("log has %q:\n%s", never, got)
+		}
 	}
 }

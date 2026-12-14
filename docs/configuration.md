@@ -91,6 +91,8 @@ None of this is sent to other providers.
 
 Inside the container, `localhost` refers to the container itself. To reach Ollama or LiteLLM running on the host, use `http://host.docker.internal:…` as the API address (add `--add-host=host.docker.internal:host-gateway` on Linux), and turn on **Allow AI models on private networks** in **Settings → Server** (or set `LINGOLENS_MODEL_ALLOW_PRIVATE=1`): without it, AI base URLs can only lead to the public internet.
 
+The server logs to standard error, so `docker logs lingolens` (or `docker compose logs lingolens`) shows it. When the AI model fails glosses, a look-up or an Ask AI answer, the log has a `glosses failed`, `look-up failed` or `Ask AI failed` line with the account's ID, the kind of API, model, host, HTTP status and the provider's message, so an admin can see why without the browser that met it. It never has the API key or the text being read. To see only those lines: `docker logs lingolens 2>&1 | grep failed`.
+
 Images are published to Docker Hub as [`xavierniu/lingolens`](https://hub.docker.com/r/xavierniu/lingolens) for `linux/amd64` and `linux/arm64`. Tags: `latest` (the default branch), `X.Y.Z` and `X.Y` (releases), the branch name, and the short commit SHA.
 
 To build the image yourself:
