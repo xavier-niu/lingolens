@@ -679,6 +679,10 @@ func (s *Store) ClearKnown(ctx context.Context, userID int64) error {
 
 // ---------------------------------------------------------------- model settings
 
+// ErrKeyAgain is SaveProvider's answer to a new base URL (or kind of API)
+// without the key to send there.
+var ErrKeyAgain = errors.New("the base URL changed, so enter the API key again")
+
 // ProviderConf is a user's configuration for one provider preset (no key).
 type ProviderConf struct {
 	Kind    string `json:"kind"`
@@ -761,6 +765,12 @@ func (s *Store) SaveProvider(ctx context.Context, userID int64, preset string, c
 	_, confs, keys, err := s.loadModel(ctx, userID)
 	if err != nil {
 		return ModelSettings{}, err
+	}
+	// A saved key goes only where it was saved for: sent to another address,
+	// it would reach whoever runs that one.
+	if old, ok := confs[preset]; ok && key == nil && keys[preset] != "" &&
+		(old.Kind != conf.Kind || strings.TrimSpace(old.BaseURL) != strings.TrimSpace(conf.BaseURL)) {
+		return ModelSettings{}, ErrKeyAgain
 	}
 	confs[preset] = conf
 	if key != nil {

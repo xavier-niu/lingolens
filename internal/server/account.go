@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"regexp"
 	"slices"
 	"strconv"
@@ -85,7 +86,17 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &req) {
 		return
 	}
+	// Guesses at the current password are throttled like sign-ins, so a
+	// session left open can't be used to find it.
+	keys := []string{ipKey(s.clientIP(r)), fmt.Sprintf("passwd:%d", u.ID)}
+	if s.limiter.blocked(keys...) {
+		writeError(w, http.StatusTooManyRequests, "Too many wrong passwords. Wait 15 minutes and try again.")
+		return
+	}
 	if _, err := s.opts.Store.Authenticate(r.Context(), u.Email, req.Current); err != nil {
+		if errors.Is(err, store.ErrInvalidCredentials) {
+			s.limiter.fail(keys...)
+		}
 		writeError(w, http.StatusBadRequest, "Your current password is incorrect.")
 		return
 	}
@@ -171,6 +182,13 @@ func (s *Server) handleSaveModel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	conf := store.ProviderConf{Kind: req.Kind, BaseURL: strings.TrimSpace(req.BaseURL), Model: strings.TrimSpace(req.Model)}
+	if conf.BaseURL != "" {
+		u, err := url.Parse(conf.BaseURL)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil {
+			writeError(w, http.StatusBadRequest, "Enter the base URL as http:// or https:// and an address, such as https://api.openai.com/v1.")
+			return
+		}
+	}
 	if req.Kind == "openai" {
 		routing, err := cleanRouting(req.Routing)
 		if err != nil {
@@ -264,7 +282,7 @@ func (s *Server) handleResetPassword(w http.ResponseWriter, r *http.Request) {
 	if id == currentUser(r.Context()).ID {
 		keep = currentToken(r.Context())
 	}
-	if err := s.opts.Store.SetPassword(r.Context(), id, req.Password, keep); err != nil {
+	if err := s.opts.Store.ResetPassword(r.Context(), id, req.Password, keep); err != nil {
 		status := http.StatusBadRequest
 		if errors.Is(err, store.ErrNotFound) {
 			status = http.StatusNotFound

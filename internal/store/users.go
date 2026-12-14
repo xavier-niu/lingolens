@@ -148,10 +148,12 @@ func (s *Store) createUser(ctx context.Context, email, name, password string, ad
 	}
 	name = strings.TrimSpace(name)
 	ts := now()
-	q := `INSERT INTO users (email, name, password_hash, is_admin, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)`
+	// The id is one past the highest ever given (user_ids, kept by a trigger),
+	// never a deleted account's: browsers keep their offline copy by user id.
+	q := `INSERT INTO users (id, email, name, password_hash, is_admin, created_at, updated_at)
+		SELECT (SELECT last FROM user_ids) + 1, ?, ?, ?, ?, ?, ?`
 	if onlyFirst {
-		q = `INSERT INTO users (email, name, password_hash, is_admin, created_at, updated_at)
-			SELECT ?, ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM users)`
+		q += ` WHERE NOT EXISTS (SELECT 1 FROM users)`
 	}
 	res, err := s.db.ExecContext(ctx, q, email, name, string(hash), admin, ts, ts)
 	if err != nil {
@@ -239,8 +241,20 @@ func (s *Store) Authenticate(ctx context.Context, email, password string) (*User
 	return s.GetUser(ctx, id)
 }
 
-// SetPassword changes a password and signs the user out everywhere except keepToken.
+// SetPassword changes a password and signs the user out everywhere except
+// keepToken. A user changing their own password keeps their agent tokens.
 func (s *Store) SetPassword(ctx context.Context, userID int64, password, keepToken string) error {
+	return s.setPassword(ctx, userID, password, keepToken, false)
+}
+
+// ResetPassword is SetPassword for an account that may be in the wrong hands
+// (an admin's reset, or `lingolens user passwd`): it also revokes the
+// account's agent tokens, which someone signed in to it could have made.
+func (s *Store) ResetPassword(ctx context.Context, userID int64, password, keepToken string) error {
+	return s.setPassword(ctx, userID, password, keepToken, true)
+}
+
+func (s *Store) setPassword(ctx context.Context, userID int64, password, keepToken string, revokeAgents bool) error {
 	if err := ValidatePassword(password); err != nil {
 		return err
 	}
@@ -248,15 +262,27 @@ func (s *Store) SetPassword(ctx context.Context, userID int64, password, keepTok
 	if err != nil {
 		return err
 	}
-	res, err := s.db.ExecContext(ctx, `UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?`, string(hash), now(), userID)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	res, err := tx.ExecContext(ctx, `UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?`, string(hash), now(), userID)
 	if err != nil {
 		return err
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		return ErrNotFound
 	}
-	_, err = s.db.ExecContext(ctx, `DELETE FROM sessions WHERE user_id = ? AND token_hash != ?`, userID, tokenHash(keepToken))
-	return err
+	if _, err = tx.ExecContext(ctx, `DELETE FROM sessions WHERE user_id = ? AND token_hash != ?`, userID, tokenHash(keepToken)); err != nil {
+		return err
+	}
+	if revokeAgents {
+		if _, err = tx.ExecContext(ctx, `DELETE FROM agent_tokens WHERE user_id = ?`, userID); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 func (s *Store) SetAdmin(ctx context.Context, userID int64, admin bool) error {

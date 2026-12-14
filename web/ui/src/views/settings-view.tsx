@@ -296,10 +296,19 @@ function ModelSection({ shown }: { shown: boolean }) {
 
   const p = PRESETS[preset]
   const hasKey = !!model?.has_key?.[preset]
+  // A saved key is only sent to the address it was saved for: with a new base
+  // URL, it has to be entered again (the server refuses otherwise).
+  const savedBase = model?.providers?.[preset]?.base_url ?? ""
+  const keyAgain = hasKey && base.trim() !== savedBase.trim()
   const fake = p.kind === "fake"
   const openRouter = p.kind === "openai" && base.includes("openrouter.ai")
 
   const save = async (removeKey = false) => {
+    if (keyAgain && !removeKey && !key.trim()) {
+      setMsg(t("settings.keyAgain"))
+      document.getElementById("s-key")?.focus()
+      return
+    }
     const body: Record<string, unknown> = { preset, kind: p.kind, base_url: base.trim(), model: name.trim() }
     const slugs = (v: string) => v.split(/[,\s]+/).filter(Boolean)
     if (openRouter) body.routing = { sort, order: slugs(order), ignore: slugs(ignore) }
@@ -383,7 +392,7 @@ function ModelSection({ shown }: { shown: boolean }) {
               <div className="relative flex-1">
                 <Input
                   id="s-key" name="api_key" type={showKey ? "text" : "password"} autoComplete="off" spellCheck={false}
-                  className="h-10 pr-10 font-mono text-[13px]" placeholder={hasKey ? t("settings.keySaved") : "sk-…"}
+                  className="h-10 pr-10 font-mono text-[13px]" placeholder={hasKey && !keyAgain ? t("settings.keySaved") : "sk-…"}
                   value={key} disabled={fake} onChange={(e) => setKey(e.target.value)}
                 />
                 <Button

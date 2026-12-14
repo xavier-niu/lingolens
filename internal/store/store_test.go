@@ -116,6 +116,27 @@ func TestSessions(t *testing.T) {
 	if _, err := s.UserBySession(ctx, tok, time.Hour); err != nil {
 		t.Fatal("current session ended by password change")
 	}
+	// A change keeps agent tokens; a reset revokes them, and the sessions.
+	agent, _, err := s.CreateAgentToken(ctx, u.ID, "agent")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetPassword(ctx, u.ID, "newer password", tok); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.UserByAgentToken(ctx, agent); err != nil {
+		t.Fatal("agent token revoked by a password change")
+	}
+	if err := s.ResetPassword(ctx, u.ID, "reset password", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.UserByAgentToken(ctx, agent); err == nil {
+		t.Fatal("agent token survived a password reset")
+	}
+	if _, err := s.UserBySession(ctx, tok, time.Hour); err == nil {
+		t.Fatal("session survived a password reset")
+	}
+	tok, _ = s.CreateSession(ctx, u.ID, time.Hour)
 	expired, _ := s.CreateSession(ctx, u.ID, -time.Minute)
 	if _, err := s.UserBySession(ctx, expired, time.Hour); err == nil {
 		t.Fatal("expired session accepted")
@@ -224,10 +245,31 @@ func TestModelSettingsKeepKeysSecret(t *testing.T) {
 		t.Fatal("key stored in plaintext")
 	}
 	// nil keeps the key; "" removes it.
-	_, _ = s.SaveProvider(ctx, a.ID, "deepseek", ProviderConf{Kind: "openai", Model: "deepseek-reasoner"}, nil)
+	_, _ = s.SaveProvider(ctx, a.ID, "deepseek", ProviderConf{Kind: "openai", BaseURL: "https://api.deepseek.com/v1", Model: "deepseek-reasoner"}, nil)
 	_, conf, got, _ := s.ActiveProvider(ctx, a.ID)
 	if got != key || conf.Model != "deepseek-reasoner" {
 		t.Fatalf("key = %q conf = %+v", got, conf)
+	}
+	// The key isn't sent to a new address (or another kind of API) unless it is
+	// entered again.
+	for _, moved := range []ProviderConf{
+		{Kind: "openai", BaseURL: "https://attacker.example/v1", Model: "deepseek-chat"},
+		{Kind: "openai", Model: "deepseek-chat"},
+		{Kind: "anthropic", BaseURL: "https://api.deepseek.com/v1", Model: "deepseek-chat"},
+	} {
+		if _, err := s.SaveProvider(ctx, a.ID, "deepseek", moved, nil); !errors.Is(err, ErrKeyAgain) {
+			t.Fatalf("%+v without the key: err = %v", moved, err)
+		}
+	}
+	if _, conf, got, _ := s.ActiveProvider(ctx, a.ID); got != key || conf.BaseURL != "https://api.deepseek.com/v1" {
+		t.Fatalf("refused change was saved: key = %q conf = %+v", got, conf)
+	}
+	again := "sk-other"
+	if _, err := s.SaveProvider(ctx, a.ID, "deepseek", ProviderConf{Kind: "openai", BaseURL: "https://proxy.example/v1", Model: "m"}, &again); err != nil {
+		t.Fatal(err)
+	}
+	if _, conf, got, _ = s.ActiveProvider(ctx, a.ID); got != again {
+		t.Fatalf("key entered again: %q", got)
 	}
 	// A sealed blob copied to another user's row does not decrypt.
 	_, _ = s.db.Exec(`INSERT INTO model_settings (user_id, active, providers, sealed_keys) VALUES (?, 'deepseek', '{}', ?)`, b.ID, sealed)
@@ -659,5 +701,20 @@ func TestAgentBookNote(t *testing.T) {
 	}
 	if got, _ := s.GetBook(ctx, u.ID, mine.ID); got.Note != "" {
 		t.Fatalf("the user's own text has a note: %q", got.Note)
+	}
+}
+
+// A deleted account's id is never given to a new one: browsers keep each
+// account's offline copy by its id.
+func TestUserIDsNotReused(t *testing.T) {
+	s := newTestStore(t)
+	mustUser(t, s, "a@example.com", false)
+	b := mustUser(t, s, "b@example.com", false)
+	if err := s.DeleteUser(ctx, b.ID); err != nil {
+		t.Fatal(err)
+	}
+	c := mustUser(t, s, "c@example.com", false)
+	if c.ID <= b.ID {
+		t.Fatalf("new account got id %d, deleted one had %d", c.ID, b.ID)
 	}
 }

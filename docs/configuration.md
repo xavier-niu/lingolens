@@ -8,13 +8,23 @@ LingoLens is configured with command-line flags or environment variables. In Doc
 | `-data` / `LINGOLENS_DATA` | `./data` (`/data` in Docker) | Holds `lingolens.db` and `secret.key` |
 | `LINGOLENS_SECRET` | generated into `secret.key` | 32-byte key (hex or base64) that encrypts stored API keys |
 | `LINGOLENS_ADMIN_EMAIL`, `LINGOLENS_ADMIN_PASSWORD` | unset | Create this admin on first start (only while there are no accounts) |
-| `LINGOLENS_SECURE_COOKIES=1` | off | Mark the session cookie `Secure`; set it when serving over HTTPS (e.g. behind a TLS proxy) |
+| `LINGOLENS_SECURE_COOKIES=1` | off | Mark the session cookie `Secure`; set it when serving over HTTPS (e.g. behind a TLS proxy). Without it, the cookie is still `Secure` when a trusted proxy sends `X-Forwarded-Proto: https` |
 | `LINGOLENS_PUBLIC_URL` | from each request | How people reach the app, e.g. `https://read.example.com`; used in the links returned to agents. Set it behind a proxy. |
+| `LINGOLENS_TRUSTED_PROXIES` | loopback and private addresses | Reverse proxies whose `X-Forwarded-For`, `X-Real-IP` and `X-Forwarded-Proto` are believed: addresses or CIDR ranges, separated by commas, or `none`. Sign-in limits count each client's address; behind a proxy that isn't trusted, every client looks like the proxy and shares one limit. See [Behind a reverse proxy](#behind-a-reverse-proxy) |
+| `LINGOLENS_MODEL_ALLOW_PRIVATE=1` | off | Let AI base URLs reach private and loopback addresses, such as Ollama or LiteLLM on your own machine or network, and use the environment's `HTTPS_PROXY` for model calls. Turn it on only if everyone with an account may reach that network |
 | `-static` / `LINGOLENS_STATIC_DIR` | embedded | Serve the UI from a directory instead, such as `web/dist` after `make ui` (no Go rebuild needed) |
 | `LINGOLENS_FETCH_ALLOW_PRIVATE=1` | off | Let web-page import reach private and loopback addresses. For local testing only. |
 | `LINGOLENS_DEV_FAKE=1` | off | Enables an offline "Fake" provider for UI development and tests. It does not translate. |
 
 Everything a user saves lives in a SQLite database in the data directory. Keep it on a volume, and back up `secret.key` (or keep `LINGOLENS_SECRET`) together with the database: without it, stored API keys can't be decrypted and users must enter them again.
+
+## Behind a reverse proxy
+
+A reverse proxy (Caddy, nginx) connects to LingoLens from its own address and tells it the client's in `X-Forwarded-For`. LingoLens believes that header only from `LINGOLENS_TRUSTED_PROXIES`, by default loopback and private addresses: a proxy on the same machine, or the Docker host, which is where a published port's connections come from. Clients that reach LingoLens directly, from public addresses, can't pretend to be someone else.
+
+- If people can reach LingoLens directly from a private network (at home, say) and you don't use a proxy there, set `LINGOLENS_TRUSTED_PROXIES=none`.
+- If your proxy runs elsewhere, list its address: `LINGOLENS_TRUSTED_PROXIES=203.0.113.5`.
+- If Cloudflare's proxy sits in front of yours, let your proxy pass on the visitor's address (Caddy: `trusted_proxies` with [Cloudflare's ranges](https://www.cloudflare.com/ips/), and `client_ip_headers CF-Connecting-IP`), or every visitor looks like a Cloudflare server.
 
 ## Accounts
 
@@ -25,7 +35,7 @@ After that, accounts are created by an admin, either in **Settings → Members**
 ```sh
 lingolens user add -email reader@example.com [-name "Mei"] [-admin]
 lingolens user list
-lingolens user passwd -email reader@example.com   # also signs them out everywhere
+lingolens user passwd -email reader@example.com   # also signs them out everywhere and revokes their agent tokens
 lingolens user delete -email reader@example.com   # deletes their shelf, known words and settings
 ```
 
@@ -51,7 +61,7 @@ None of this is sent to other providers.
 
 ## Docker notes
 
-Inside the container, `localhost` refers to the container itself. To reach Ollama or LiteLLM running on the host, use `http://host.docker.internal:…` as the API address (add `--add-host=host.docker.internal:host-gateway` on Linux).
+Inside the container, `localhost` refers to the container itself. To reach Ollama or LiteLLM running on the host, use `http://host.docker.internal:…` as the API address (add `--add-host=host.docker.internal:host-gateway` on Linux), and set `LINGOLENS_MODEL_ALLOW_PRIVATE=1`: without it, AI base URLs can only lead to the public internet.
 
 Images are published to Docker Hub as [`xavierniu/lingolens`](https://hub.docker.com/r/xavierniu/lingolens) for `linux/amd64` and `linux/arm64`. Tags: `latest` (the default branch), `X.Y.Z` and `X.Y` (releases), the branch name, and the short commit SHA.
 

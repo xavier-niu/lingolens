@@ -70,6 +70,9 @@ Environment:
                             if unset, one is generated in the data directory
   LINGOLENS_ADMIN_EMAIL     with LINGOLENS_ADMIN_PASSWORD: create this admin on first start
   LINGOLENS_SECURE_COOKIES  set to 1 when served over HTTPS (e.g. behind a TLS proxy)
+  LINGOLENS_TRUSTED_PROXIES reverse proxies whose X-Forwarded-* headers are believed
+                            (addresses or CIDR ranges; default loopback and private; "none")
+  LINGOLENS_MODEL_ALLOW_PRIVATE  set to 1 to let AI base URLs reach private addresses (Ollama)
   LINGOLENS_PASSWORD        password for "user add" / "user passwd" instead of a prompt
 `)
 }
@@ -121,13 +124,26 @@ func serve(args []string) error {
 		logger.Warn("fake LLM provider enabled (LINGOLENS_DEV_FAKE=1); for development only")
 	}
 
+	proxies := server.DefaultTrustedProxies
+	if v, ok := os.LookupEnv("LINGOLENS_TRUSTED_PROXIES"); ok && strings.TrimSpace(v) != "" {
+		if proxies, err = server.ParseTrustedProxies(v); err != nil {
+			return fmt.Errorf("LINGOLENS_TRUSTED_PROXIES: %w", err)
+		}
+	}
+	allowPrivateModel := os.Getenv("LINGOLENS_MODEL_ALLOW_PRIVATE") == "1"
+	if allowPrivateModel {
+		logger.Warn("AI base URLs may reach private addresses (LINGOLENS_MODEL_ALLOW_PRIVATE=1): give accounts only to people you trust with this server's network")
+	}
+
 	srv := &http.Server{
 		Addr: *addr,
 		Handler: server.New(server.Options{
 			Store: st, Static: static, AllowFake: allowFake, Logger: logger,
 			SecureCookies:     os.Getenv("LINGOLENS_SECURE_COOKIES") == "1",
 			AllowPrivateFetch: os.Getenv("LINGOLENS_FETCH_ALLOW_PRIVATE") == "1",
+			AllowPrivateModel: allowPrivateModel,
 			PublicURL:         os.Getenv("LINGOLENS_PUBLIC_URL"),
+			TrustedProxies:    proxies,
 		}).Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
@@ -280,10 +296,10 @@ func userCmd(args []string) error {
 		if err != nil {
 			return err
 		}
-		if err := st.SetPassword(ctx, u.ID, pw, ""); err != nil {
+		if err := st.ResetPassword(ctx, u.ID, pw, ""); err != nil {
 			return err
 		}
-		fmt.Printf("Changed the password for %s and signed them out everywhere.\n", u.Email)
+		fmt.Printf("Changed the password for %s, signed them out everywhere and revoked their agent tokens.\n", u.Email)
 	case "delete":
 		if err := needEmail(); err != nil {
 			return err

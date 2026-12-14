@@ -291,3 +291,36 @@ func TestOpenRouterRequest(t *testing.T) {
 		t.Errorf("elsewhere, gloss: %v %v %q", body["provider"], body["cache_control"], session)
 	}
 }
+
+// Only a provider's JSON error message is repeated to the user, never another
+// kind of page the base URL answered with.
+func TestErrorMessage(t *testing.T) {
+	for body, want := range map[string]string{
+		`{"error": {"message": "model  not\nfound", "type": "x"}}`: "model not found",
+		`{"error": "insufficient credits"}`:                        "insufficient credits",
+		`{"message": "bad request"}`:                               "bad request",
+		`<html>internal console: secret</html>`:                    "",
+		`{"items": ["secret"]}`:                                    "",
+	} {
+		if got := errorMessage([]byte(body)); got != want {
+			t.Errorf("errorMessage(%s) = %q, want %q", body, got, want)
+		}
+	}
+}
+
+// The model client follows no redirects (a redirect is an error), and keeps
+// off loopback addresses.
+func TestHTTPClientGuards(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "http://169.254.169.254/latest/meta-data/", http.StatusFound)
+	}))
+	defer srv.Close()
+	c, _ := New(Config{Kind: "openai", BaseURL: srv.URL, Model: "m"}, false, NewHTTPClient(true))
+	if _, err := c.CompleteJSON(context.Background(), "s", "u", nil); err == nil || !strings.Contains(err.Error(), "302") {
+		t.Fatalf("redirect: err = %v", err)
+	}
+	c, _ = New(Config{Kind: "openai", BaseURL: srv.URL, Model: "m"}, false, NewHTTPClient(false))
+	if _, err := c.CompleteJSON(context.Background(), "s", "u", nil); err == nil || !strings.Contains(err.Error(), "private network") {
+		t.Fatalf("loopback: err = %v", err)
+	}
+}

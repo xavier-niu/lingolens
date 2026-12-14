@@ -155,6 +155,13 @@ var migrations = []string{
 	`ALTER TABLE books ADD COLUMN tokens_cached INTEGER NOT NULL DEFAULT 0;`,
 	// 10: when the reader put a text aside to read later; '' when they haven't.
 	`ALTER TABLE books ADD COLUMN read_later_at TEXT NOT NULL DEFAULT '';`,
+	// 11: the highest user id ever given, so a deleted account's id isn't
+	// given again (SQLite reuses the top rowid): browsers keep each account's
+	// offline copy by its id, and a new account mustn't open an old one's.
+	`CREATE TABLE user_ids (last INTEGER NOT NULL);
+	INSERT INTO user_ids SELECT COALESCE(MAX(id), 0) FROM users;
+	CREATE TRIGGER user_ids_last AFTER INSERT ON users
+		BEGIN UPDATE user_ids SET last = MAX(last, NEW.id); END;`,
 }
 
 func (s *Store) migrate(ctx context.Context) error {

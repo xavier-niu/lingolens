@@ -28,7 +28,7 @@ type anthropicClient struct {
 	client anthropic.Client
 }
 
-func newAnthropic(cfg Config) *anthropicClient {
+func newAnthropic(cfg Config, httpClient *http.Client) *anthropicClient {
 	opts := []option.RequestOption{
 		option.WithAPIKey(cfg.APIKey),
 		option.WithMaxRetries(2),
@@ -36,6 +36,10 @@ func newAnthropic(cfg Config) *anthropicClient {
 	}
 	if cfg.BaseURL != "" {
 		opts = append(opts, option.WithBaseURL(cfg.BaseURL))
+	}
+	// The server's client, which keeps a base URL off the server's own network.
+	if httpClient != nil {
+		opts = append(opts, option.WithHTTPClient(httpClient))
 	}
 	model := cfg.Model
 	if model == "" {
@@ -173,12 +177,12 @@ func anthropicError(ctx context.Context, err error) error {
 		case 429:
 			return errorf(http.StatusTooManyRequests, "Rate limited by Anthropic. Try again shortly.")
 		default:
-			msg := err.Error()
-			if len(msg) > 400 {
-				msg = msg[:400] + "…"
-			}
-			return errorf(http.StatusBadGateway, "Anthropic error %d: %s", apiErr.StatusCode, msg)
+			msg := errorMessage([]byte(apiErr.RawJSON()))
+			return errorf(http.StatusBadGateway, "Anthropic error %d. %s", apiErr.StatusCode, msg)
 		}
+	}
+	if be := blockedError(err); be != nil {
+		return be
 	}
 	return errorf(http.StatusBadGateway, "Could not reach the Anthropic API.")
 }

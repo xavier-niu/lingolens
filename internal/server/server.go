@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
+	"net/netip"
 	"strings"
 	"sync"
 	"time"
@@ -40,16 +41,23 @@ type Options struct {
 	// AllowPrivateFetch lets web-page import reach private and loopback addresses.
 	// Off in production (it would let users probe the server's network); on in tests.
 	AllowPrivateFetch bool
+	// AllowPrivateModel lets AI provider base URLs reach private and loopback
+	// addresses (models on the server's own network, such as Ollama). Off, a
+	// base URL can only lead to the public internet.
+	AllowPrivateModel bool
 	// PublicURL is how people reach the app (e.g. https://read.example.com); used
 	// in links returned to agents. Worked out from each request when empty.
 	PublicURL string
-	Logger    *slog.Logger
+	// TrustedProxies are the peers (reverse proxies) whose X-Forwarded-For,
+	// X-Real-IP and X-Forwarded-Proto headers are believed; none when empty.
+	TrustedProxies []netip.Prefix
+	Logger         *slog.Logger
 }
 
 type Server struct {
 	opts      Options
 	annotator *annotate.Service
-	http      *http.Client
+	http      *http.Client // model calls: kept off private addresses (see provider.NewHTTPClient)
 	limiter   *loginLimiter
 	fetcher   *importer.Fetcher
 }
@@ -63,13 +71,7 @@ func New(opts Options) *Server {
 		annotator: annotate.NewService(),
 		limiter:   newLoginLimiter(),
 		fetcher:   importer.NewFetcher(opts.AllowPrivateFetch),
-		// No overall timeout: chat responses stream. Contexts bound each request.
-		http: &http.Client{Transport: &http.Transport{
-			Proxy:                 http.ProxyFromEnvironment,
-			ResponseHeaderTimeout: 5 * time.Minute,
-			IdleConnTimeout:       90 * time.Second,
-			MaxIdleConnsPerHost:   16,
-		}},
+		http:      provider.NewHTTPClient(opts.AllowPrivateModel),
 	}
 }
 
@@ -137,7 +139,24 @@ func (s *Server) Handler() http.Handler {
 	if s.opts.Static != nil {
 		mux.Handle("GET /", http.FileServerFS(s.opts.Static))
 	}
-	return s.logRequests(csrfGuard(mux))
+	return s.logRequests(securityHeaders(csrfGuard(mux)))
+}
+
+// securityHeaders keeps the app out of other sites' frames (clickjacking; its
+// own pages may frame it, as the browser tests do), stops browsers guessing
+// content types, and keeps API answers, which hold the user's own data, out of
+// every cache.
+func securityHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("X-Frame-Options", "SAMEORIGIN")
+		h.Set("Content-Security-Policy", "frame-ancestors 'self'")
+		h.Set("X-Content-Type-Options", "nosniff")
+		if strings.HasPrefix(r.URL.Path, "/api/") || r.URL.Path == "/mcp" {
+			h.Set("Cache-Control", "no-store")
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func (s *Server) logRequests(next http.Handler) http.Handler {

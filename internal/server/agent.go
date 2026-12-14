@@ -404,7 +404,7 @@ func (s *Server) publicURL(r *http.Request) string {
 		return strings.TrimRight(s.opts.PublicURL, "/")
 	}
 	scheme := "http"
-	if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
+	if s.https(r) {
 		scheme = "https"
 	}
 	return fmt.Sprintf("%s://%s", scheme, r.Host)

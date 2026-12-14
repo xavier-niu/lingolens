@@ -12,11 +12,15 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"regexp"
 	"strings"
+	"time"
 	"unicode/utf8"
+
+	"github.com/xavier-niu/lingolens/internal/netguard"
 )
 
 type Config struct {
@@ -73,7 +77,7 @@ type Error struct {
 func (e *Error) Error() string { return e.Msg }
 
 func errorf(status int, format string, args ...any) *Error {
-	return &Error{Msg: fmt.Sprintf(format, args...), Status: status}
+	return &Error{Msg: strings.TrimSpace(fmt.Sprintf(format, args...)), Status: status}
 }
 
 // Usage is what a call to the model cost, in tokens: the input it read
@@ -114,6 +118,41 @@ type Client interface {
 	StreamChat(ctx context.Context, system string, msgs []Message, onDelta func(string) error) error
 }
 
+// NewHTTPClient returns the client model calls go through. The base URL is the
+// user's to choose, so unless allowPrivate is set it connects only to public
+// internet addresses (checked after DNS, see netguard), uses no proxy (which
+// would hide the destination from that check), and follows no redirects. With
+// allowPrivate, models on the server's own network are reachable and the
+// environment's proxy (HTTPS_PROXY) is used.
+func NewHTTPClient(allowPrivate bool) *http.Client {
+	t := &http.Transport{
+		DialContext:           netguard.Dialer(allowPrivate).DialContext,
+		TLSHandshakeTimeout:   10 * time.Second,
+		ResponseHeaderTimeout: 5 * time.Minute,
+		IdleConnTimeout:       90 * time.Second,
+		MaxIdleConnsPerHost:   16,
+		ForceAttemptHTTP2:     true,
+	}
+	if allowPrivate {
+		t.Proxy = http.ProxyFromEnvironment
+	}
+	// No overall timeout: chat responses stream. Contexts bound each request.
+	return &http.Client{
+		Transport:     t,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+}
+
+// blockedError is what a user sees when their base URL leads to an address the
+// server won't connect to.
+func blockedError(err error) *Error {
+	if !errors.Is(err, netguard.ErrBlocked) {
+		return nil
+	}
+	return errorf(http.StatusBadRequest, "The base URL leads to a private network address, which this server doesn't connect to. "+
+		"Its admin can allow that with LINGOLENS_MODEL_ALLOW_PRIVATE=1.")
+}
+
 // New returns a client for cfg. Fake clients are only allowed when allowFake is set.
 func New(cfg Config, allowFake bool, httpClient *http.Client) (Client, error) {
 	cfg.BaseURL = strings.TrimSpace(cfg.BaseURL)
@@ -124,7 +163,7 @@ func New(cfg Config, allowFake bool, httpClient *http.Client) (Client, error) {
 		if cfg.APIKey == "" {
 			return nil, errorf(http.StatusUnauthorized, "An Anthropic API key is required. Open Settings to add one.")
 		}
-		return newAnthropic(cfg), nil
+		return newAnthropic(cfg, httpClient), nil
 	case "openai", "":
 		if cfg.Model == "" {
 			return nil, errorf(http.StatusBadRequest, "Set a model name in Settings.")
@@ -156,11 +195,37 @@ func ExtractJSON(text string) ([]byte, error) {
 	return nil, errorf(http.StatusBadGateway, "The model did not return valid JSON.")
 }
 
-func httpError(status int, body []byte) *Error {
-	detail := strings.Join(strings.Fields(string(bytes.ToValidUTF8(body, nil))), " ")
-	if len(detail) > 400 {
-		detail = detail[:400] + "…"
+// errorMessage returns the message of a JSON error body as providers send it
+// ({"error": {"message": …}}, {"error": "…"} or {"message": …}), and nothing
+// for any other body: the base URL is the user's, so the server repeats only
+// what reads as a provider's error, never a page fetched from it.
+func errorMessage(body []byte) string {
+	var e struct {
+		Error   json.RawMessage `json:"error"`
+		Message string          `json:"message"`
 	}
+	if json.Unmarshal(body, &e) != nil {
+		return ""
+	}
+	msg := e.Message
+	var inner struct {
+		Message string `json:"message"`
+	}
+	var plain string
+	if json.Unmarshal(e.Error, &inner) == nil && inner.Message != "" {
+		msg = inner.Message
+	} else if json.Unmarshal(e.Error, &plain) == nil && plain != "" {
+		msg = plain
+	}
+	msg = strings.Join(strings.Fields(string(bytes.ToValidUTF8([]byte(msg), nil))), " ")
+	if r := []rune(msg); len(r) > 300 {
+		msg = string(r[:300]) + "…"
+	}
+	return msg
+}
+
+func httpError(status int, body []byte) *Error {
+	detail := errorMessage(body)
 	switch {
 	case status == 401 || status == 403:
 		return errorf(http.StatusUnauthorized, "Authentication failed (%d). Check your API key. %s", status, detail)

@@ -74,6 +74,9 @@ func (c *openAIClient) post(ctx context.Context, body map[string]any) (*http.Res
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
+		if be := blockedError(err); be != nil {
+			return nil, be
+		}
 		var ue interface{ Timeout() bool }
 		if errors.As(err, &ue) && ue.Timeout() {
 			return nil, errorf(http.StatusGatewayTimeout, "The provider timed out.")
@@ -107,7 +110,7 @@ func (c *openAIClient) CompleteJSON(ctx context.Context, system, user string, _ 
 		raw, _ = io.ReadAll(resp.Body)
 		resp.Body.Close()
 	}
-	if resp.StatusCode >= 400 {
+	if resp.StatusCode >= 300 { // redirects aren't followed: an error too
 		return nil, httpError(resp.StatusCode, raw)
 	}
 	var out struct {
@@ -157,7 +160,7 @@ func (c *openAIClient) StreamChat(ctx context.Context, system string, msgs []Mes
 		}
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode >= 400 {
+	if resp.StatusCode >= 300 { // redirects aren't followed: an error too
 		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 8192))
 		return httpError(resp.StatusCode, raw)
 	}

@@ -45,7 +45,7 @@ It runs on your own server and uses your own AI key. One server can host a whole
 ### What you need
 
 - **A computer to run it on:** a small cloud server, a home server or NAS, or your own laptop, with [Docker](https://docs.docker.com/get-docker/) installed.
-- **An API key from an AI provider.** Anthropic (Claude), OpenAI, DeepSeek, OpenRouter, Qwen (通义千问) and Moonshot (Kimi) are built in. Any other OpenAI-compatible API also works, including models on your own machine through Ollama or LiteLLM. Each person adds their own key in Settings; keys are stored encrypted and never sent back to the browser.
+- **An API key from an AI provider.** Anthropic (Claude), OpenAI, DeepSeek, OpenRouter, Qwen (通义千问) and Moonshot (Kimi) are built in. Any other OpenAI-compatible API also works, including models on your own machine through Ollama or LiteLLM (allow those with `LINGOLENS_MODEL_ALLOW_PRIVATE=1`: by default the server only connects to AI APIs on the public internet). Each person adds their own key in Settings; keys are stored encrypted and never sent back to the browser.
 
 LingoLens keeps API costs down by glossing paragraphs only as you scroll to them, and remembers the results.
 

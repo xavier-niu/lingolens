@@ -3,8 +3,9 @@ package server
 import (
 	"context"
 	"errors"
-	"net"
+	"fmt"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strings"
 	"sync"
@@ -64,8 +65,18 @@ func (s *Server) requireAdmin(next http.HandlerFunc) http.HandlerFunc {
 	})
 }
 
+// secureCookie is whether the browser reached the server over HTTPS: directly,
+// through a trusted proxy that says so, or as LINGOLENS_SECURE_COOKIES says.
 func (s *Server) secureCookie(r *http.Request) bool {
-	return s.opts.SecureCookies || r.TLS != nil
+	return s.opts.SecureCookies || s.https(r)
+}
+
+func (s *Server) https(r *http.Request) bool {
+	if r.TLS != nil {
+		return true
+	}
+	proto, _, _ := strings.Cut(r.Header.Get("X-Forwarded-Proto"), ",")
+	return s.trusted(peerAddr(r)) && strings.EqualFold(strings.TrimSpace(proto), "https")
 }
 
 func (s *Server) setSessionCookie(w http.ResponseWriter, r *http.Request, token string) {
@@ -116,7 +127,9 @@ func csrfGuard(next http.Handler) http.Handler {
 
 // ---------------------------------------------------------------- login throttling
 
-// loginLimiter allows a few failed attempts per client IP and per email in a window.
+// loginLimiter allows a few failed attempts per key in a window: per client IP
+// and per email at sign-in, and per IP and account for the current password
+// when changing it.
 type loginLimiter struct {
 	mu       sync.Mutex
 	failures map[string][]time.Time
@@ -125,6 +138,9 @@ type loginLimiter struct {
 const (
 	loginWindow      = 15 * time.Minute
 	loginMaxFailures = 8
+	// Past this many keys, a failure sweeps out the ones gone quiet, so
+	// guesses at made-up emails can't grow the map without bound.
+	loginSweepAt = 10_000
 )
 
 func newLoginLimiter() *loginLimiter { return &loginLimiter{failures: map[string][]time.Time{}} }
@@ -159,8 +175,14 @@ func (l *loginLimiter) blocked(keys ...string) bool {
 func (l *loginLimiter) fail(keys ...string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	now := time.Now()
+	if len(l.failures) >= loginSweepAt {
+		for k := range l.failures {
+			l.recent(k, now)
+		}
+	}
 	for _, k := range keys {
-		l.failures[k] = append(l.failures[k], time.Now())
+		l.failures[k] = append(l.failures[k], now)
 	}
 }
 
@@ -172,12 +194,113 @@ func (l *loginLimiter) reset(keys ...string) {
 	}
 }
 
-func clientIP(r *http.Request) string {
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
+// ---------------------------------------------------------------- client address
+
+// DefaultTrustedProxies are the peers trusted to say who the client is when
+// LINGOLENS_TRUSTED_PROXIES isn't set: loopback and private addresses, where a
+// reverse proxy on the same machine or a Docker host connects from. On a server
+// that people reach directly, those are never a client's own address.
+var DefaultTrustedProxies = []netip.Prefix{
+	netip.MustParsePrefix("127.0.0.0/8"),
+	netip.MustParsePrefix("::1/128"),
+	netip.MustParsePrefix("10.0.0.0/8"),
+	netip.MustParsePrefix("172.16.0.0/12"),
+	netip.MustParsePrefix("192.168.0.0/16"),
+	netip.MustParsePrefix("fc00::/7"),
+}
+
+// ParseTrustedProxies reads a comma-separated list of addresses and CIDR
+// ranges ("127.0.0.1, 10.0.0.0/8"); "none" trusts no proxy.
+func ParseTrustedProxies(list string) ([]netip.Prefix, error) {
+	if strings.EqualFold(strings.TrimSpace(list), "none") {
+		return []netip.Prefix{}, nil
+	}
+	var out []netip.Prefix
+	for _, f := range strings.FieldsFunc(list, func(r rune) bool { return r == ',' || r == ' ' }) {
+		if p, err := netip.ParsePrefix(f); err == nil {
+			out = append(out, p.Masked())
+		} else if a, err := netip.ParseAddr(f); err == nil {
+			out = append(out, netip.PrefixFrom(a.Unmap(), a.Unmap().BitLen()))
+		} else {
+			return nil, fmt.Errorf("%q is not an IP address or CIDR range", f)
+		}
+	}
+	return out, nil
+}
+
+func (s *Server) trusted(a netip.Addr) bool {
+	if !a.IsValid() {
+		return false
+	}
+	a = a.Unmap()
+	for _, p := range s.opts.TrustedProxies {
+		if p.Contains(a) {
+			return true
+		}
+	}
+	return false
+}
+
+func peerAddr(r *http.Request) netip.Addr {
+	ap, err := netip.ParseAddrPort(r.RemoteAddr)
 	if err != nil {
+		return netip.Addr{}
+	}
+	return ap.Addr().Unmap()
+}
+
+func parseForwarded(v string) (netip.Addr, bool) {
+	v = strings.TrimSpace(v)
+	if a, err := netip.ParseAddr(v); err == nil {
+		return a.Unmap(), true
+	}
+	if ap, err := netip.ParseAddrPort(v); err == nil { // "1.2.3.4:5678", "[::1]:80"
+		return ap.Addr().Unmap(), true
+	}
+	return netip.Addr{}, false
+}
+
+// clientIP is the address of the client. Behind a trusted proxy it comes from
+// X-Forwarded-For, read from the right (what the nearest proxy saw) past any
+// trusted proxies, or else X-Real-IP; from anyone else those headers are
+// ignored, since a client can send whatever it likes.
+func (s *Server) clientIP(r *http.Request) string {
+	addr := peerAddr(r)
+	if !addr.IsValid() {
 		return r.RemoteAddr
 	}
-	return host
+	if !s.trusted(addr) {
+		return addr.String()
+	}
+	if xff := r.Header.Values("X-Forwarded-For"); len(xff) > 0 {
+		hops := strings.Split(strings.Join(xff, ","), ",")
+		for i := len(hops) - 1; i >= 0; i-- {
+			a, ok := parseForwarded(hops[i])
+			if !ok {
+				break // garbage: the last address that made sense
+			}
+			addr = a
+			if !s.trusted(a) {
+				break
+			}
+		}
+		return addr.String()
+	}
+	if a, ok := parseForwarded(r.Header.Get("X-Real-IP")); ok {
+		return a.String()
+	}
+	return addr.String()
+}
+
+// ipKey is a client's key for throttling: its address, or for IPv6 its /64,
+// since anyone with one /64 has all its addresses to change between.
+func ipKey(ip string) string {
+	a, err := netip.ParseAddr(ip)
+	if err != nil || a.Is4() {
+		return "ip:" + ip
+	}
+	p, _ := a.Prefix(64)
+	return "ip:" + p.String()
 }
 
 // ---------------------------------------------------------------- handlers
@@ -193,7 +316,8 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	email := strings.ToLower(strings.TrimSpace(req.Email))
-	keys := []string{"ip:" + clientIP(r), "email:" + email}
+	ip := s.clientIP(r)
+	keys := []string{ipKey(ip), "email:" + email}
 	if s.limiter.blocked(keys...) {
 		writeError(w, http.StatusTooManyRequests, "Too many failed attempts. Wait 15 minutes and try again.")
 		return
@@ -208,7 +332,9 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, err)
 		return
 	}
-	s.limiter.reset(keys...)
+	// The email's failures go; the address's stay, or someone could clear them
+	// between guesses by signing in to an account of their own.
+	s.limiter.reset("email:" + email)
 	token, err := s.opts.Store.CreateSession(r.Context(), u.ID, sessionTTL)
 	if err != nil {
 		s.internalError(w, err)
@@ -243,7 +369,7 @@ func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, sentence(err))
 		return
 	}
-	s.opts.Logger.Info("created the first admin through first-run setup", "email", u.Email, "ip", clientIP(r))
+	s.opts.Logger.Info("created the first admin through first-run setup", "email", u.Email, "ip", s.clientIP(r))
 	token, err := s.opts.Store.CreateSession(r.Context(), u.ID, sessionTTL)
 	if err != nil {
 		s.internalError(w, err)
