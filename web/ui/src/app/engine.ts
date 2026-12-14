@@ -7,10 +7,11 @@ import { postStream, api, net } from "@/lib/api.js"
 import { cachedAnns, saveAnns, cachedLookup, saveLookup, setKnown } from "@/lib/offline.js"
 import { wrapWidth, wrapsBefore } from "@/lib/library.js"
 import { renderMarkdown, escapeHTML, sentenceAround } from "@/lib/markdown"
-import { get, set, showBanner, getLevel, isTouch, type Book, type SelectionInfo } from "./store"
+import { get, set, showBanner, hideBanner, getLevel, isTouch, type Book, type SelectionInfo } from "./store"
 import { providerProblem } from "./session"
 import { openChat } from "./chat"
 import { noteTokens } from "./books"
+import { showToast, dismissToast } from "./notice"
 
 export interface Ann {
   start: number
@@ -206,6 +207,7 @@ const lazy = {
   batches: new Set<Batch>(),
   lastError: "",
   spinnerTimer: 0,
+  failToastAt: 0, // when a toast last said glosses failed
 }
 
 export function resetLazy() {
@@ -397,15 +399,51 @@ function finishBatch({ pending, left }: Batch, offline: boolean) {
   if (offline) return
   if (lazy.lastError) {
     const msg = lazy.lastError
-    showBanner(t("banner.annFail", { msg }))
+    showBanner(t("banner.annFail", { msg }), "error", { onRetry: retryFailed, pinned: true })
+    // The banner is at the top of the page, out of sight mid-text: a toast says
+    // so where the reader is (not again for a while, as more batches fail).
+    // Both stay until the reader closes them, or retries.
+    if (Date.now() - lazy.failToastAt > 15_000) {
+      lazy.failToastAt = Date.now()
+      showToast(t("toast.annFail"), { icon: "error", sticky: "gloss", action: { label: t("banner.retry"), run: retryFailed } })
+    }
     if (/key|auth|401|403/i.test(msg)) {
       resetLazy() // stop hammering the provider with a bad key
-      showBanner(t("banner.annFail", { msg }), "error", { settingsLink: true })
+      showBanner(t("banner.annFail", { msg }), "error", { settingsLink: true, onRetry: retryFailed, pinned: true })
       return
     }
     lazy.lastError = ""
   }
   pump()
+}
+
+// Retry, from the banner: paragraphs the model failed to gloss are tried again,
+// those on screen now and the rest when the reader comes to them. Glossing that
+// stopped (a rejected key) starts again, with whatever key is set now.
+export function retryFailed() {
+  hideBanner(true) // the reader acted on them
+  dismissToast("gloss")
+  lazy.failToastAt = 0 // should it fail again, say so again
+  if (!engine.segments.size) return // no text open any more
+  // Stopped glossing left paragraphs queued too, which never ran.
+  const stopped = !lazy.observer
+  for (const seg of engine.segments.values()) {
+    if (seg.status === "failed" || (stopped && seg.status !== "done")) {
+      seg.status = undefined
+      seg.el.classList.remove("seg-failed")
+    }
+  }
+  if (stopped) {
+    startAnnotating()
+    return
+  }
+  // Observing again reports where each one is, which queues those near.
+  for (const seg of engine.segments.values()) {
+    if (!seg.status) {
+      lazy.observer!.unobserve(seg.el)
+      lazy.observer!.observe(seg.el)
+    }
+  }
 }
 
 // Paragraphs that came into view offline get their glosses now.

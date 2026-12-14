@@ -507,7 +507,7 @@ export function useChatDismiss() {
       if (get().drawer !== "open" || e.button > 0) return
       const target = e.target as Element
       if (onText(target)) return
-      if (target.closest?.("#chat, #card, #ask-fab, #btn-history, #rail-chats,#toast, [data-sonner-toaster], [data-radix-popper-content-wrapper], [data-slot=dialog-content], [data-slot=alert-dialog-content], [data-slot=dialog-overlay], [data-slot=alert-dialog-overlay], #banner")) return
+      if (target.closest?.("#chat, #card, #ask-fab, #btn-history, #rail-chats, #toast, [data-toast], [data-sonner-toaster], [data-radix-popper-content-wrapper], [data-slot=dialog-content], [data-slot=alert-dialog-content], [data-slot=dialog-overlay], [data-slot=alert-dialog-overlay], #banner")) return
       closeChat()
     }
     document.addEventListener("pointerdown", down)

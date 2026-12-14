@@ -567,5 +567,45 @@ const setOv = await pp.evaluate(() => document.documentElement.scrollWidth - doc
 check('phone settings no overflow', setOv <= 0, `${setOv}px`);
 await pp.screenshot({ path: `${OUT}/p-settings.png`, fullPage: true });
 
+// Paragraphs the model failed to gloss: marked, and tried again with Retry.
+const rp = await ctx.newPage();
+rp.on('pageerror', (e) => errors.push(String(e)));
+await rp.goto(BASE);
+await rp.waitForSelector('#library-view:not([hidden])');
+const retryText = Array.from({ length: 3 }, (_, i) => `Retry ${i + 1}. The extraordinary committee deliberated extensively about infrastructure.`).join('\n\n');
+const retryBook = await rp.evaluate((content) => fetch('/api/books', {
+  method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title: 'Retry Me', content }),
+}).then((r) => r.json()), retryText);
+let failNext = true;
+await rp.route('**/api/annotate', async (route) => {
+  if (!failNext) return route.continue();
+  failNext = false;
+  // What the server sends when the provider fails for these paragraphs.
+  const ids = route.request().postDataJSON().segments.map((s) => s.id);
+  await route.fulfill({
+    status: 200, contentType: 'application/x-ndjson',
+    body: JSON.stringify({ type: 'error', ids, error: 'Rate limited by the provider (429).', status: 429 }) + '\n' + JSON.stringify({ type: 'done' }) + '\n',
+  });
+});
+await rp.goto(BASE + '#/read/' + retryBook.id);
+await rp.waitForSelector('#article .seg-failed');
+check('failed paragraphs are marked', (await rp.$$('#article .seg-failed')).length === 3);
+check('the banner says why and offers Retry', (await rp.textContent('#banner-text')).includes('429') && await rp.isVisible('#banner-retry'));
+await rp.waitForSelector('#toast-gloss [data-icon="error"]');
+check('a toast says so too, with Retry', (await rp.textContent('#toast-gloss .toast-text')) === 'Some glosses didn’t load.' && (await rp.textContent('#toast-gloss .toast-action')) === 'Retry');
+await rp.clock.fastForward(60_000);
+await rp.waitForTimeout(300);
+await rp.screenshot({ path: `${OUT}/d-retry.png` });
+check('they stay until closed', await rp.isVisible('#banner-retry') && await rp.isVisible('#toast-gloss'));
+await rp.click('#banner-close');
+check('closing the banner leaves the toast', await rp.isHidden('#banner') && await rp.isVisible('#toast-gloss'));
+await rp.click('#toast-gloss .toast-action');
+await rp.waitForSelector('#article ruby.ann');
+await rp.waitForFunction(() => !document.querySelector('#article .seg-failed'));
+check('Retry (from the toast) glosses them', (await rp.$$('#article ruby.ann')).length > 0 && (await rp.$$('#article .seg-failed')).length === 0);
+const gone = await rp.waitForFunction(() => !document.querySelector('#banner') && !document.querySelector('#toast-gloss'), null, { timeout: 3000 }).then(() => true, () => false);
+check('…and closes the toast', gone, `banner ${await rp.isVisible('#banner')}, toast ${await rp.isVisible('#toast-gloss')}`);
+await rp.close();
+
 check('no console/page errors', errors.length === 0, errors.join(' | '));
 await browser.close();

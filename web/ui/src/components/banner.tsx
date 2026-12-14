@@ -1,4 +1,4 @@
-import { AlertCircle, Info, X } from "lucide-react"
+import { AlertCircle, Info, RotateCw, X } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { useApp, hideBanner } from "@/app/store"
 import { useT } from "@/app/hooks"
@@ -25,12 +25,17 @@ export function Banner() {
     >
       <Icon className={cn("size-4 shrink-0", info ? "text-muted-foreground" : "text-destructive")} />
       <span id="banner-text" className="min-w-0 flex-1">{banner.text}</span>
+      {banner.onRetry && (
+        <Button id="banner-retry" size="sm" variant="outline" onClick={banner.onRetry}>
+          <RotateCw />{t("banner.retry")}
+        </Button>
+      )}
       {banner.settingsLink && view !== "settings" && (
         <Button id="banner-action" asChild size="sm" variant="outline">
           <a href="#/settings">{t("banner.openSettings")}</a>
         </Button>
       )}
-      <Button id="banner-close" variant="ghost" size="icon-sm" aria-label={t("btn.close")} onClick={hideBanner}>
+      <Button id="banner-close" variant="ghost" size="icon-sm" aria-label={t("btn.close")} onClick={() => hideBanner(true)}>
         <X />
       </Button>
     </div>

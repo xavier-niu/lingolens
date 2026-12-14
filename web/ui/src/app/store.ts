@@ -56,7 +56,9 @@ export interface Book {
 
 export interface TocItem { id: string; text: string; level: number }
 
-export interface Banner { text: string; kind: "error" | "info"; settingsLink: boolean }
+// onRetry: the banner offers Retry, which runs it. A pinned banner stays until
+// the reader closes it (see showBanner).
+export interface Banner { text: string; kind: "error" | "info"; settingsLink: boolean; onRetry?: () => void; pinned?: boolean }
 
 export interface SelectionInfo { text: string; passage: string; rect: DOMRect }
 
@@ -188,10 +190,23 @@ export const set = useApp.setState
 export const bump = () => set((s) => ({ rev: s.rev + 1 }))
 export const bumpChat = () => set((s) => ({ chatRev: s.chatRev + 1 }))
 
-export function showBanner(text: string, kind: "error" | "info" = "error", { settingsLink = false } = {}) {
-  set({ banner: { text, kind, settingsLink } })
+// A pinned banner (glosses that failed) stays until the reader closes it:
+// the app's own hideBanner() leaves it, and a newer banner shows over it until
+// that one goes.
+let pinnedBanner: Banner | null = null
+
+export function showBanner(text: string, kind: "error" | "info" = "error", { settingsLink = false, onRetry, pinned = false }: { settingsLink?: boolean; onRetry?: () => void; pinned?: boolean } = {}) {
+  const banner = { text, kind, settingsLink, onRetry, pinned }
+  if (pinned) pinnedBanner = banner
+  set({ banner })
 }
-export const hideBanner = () => set({ banner: null })
+
+// byUser: the reader closed it (its X, or acting on it), which a pinned banner
+// waits for.
+export function hideBanner(byUser = false) {
+  if (byUser && get().banner?.pinned) pinnedBanner = null
+  set({ banner: pinnedBanner })
+}
 
 export const isTouch = () => matchMedia("(pointer: coarse)").matches
 export const reduceMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches

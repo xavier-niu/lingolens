@@ -422,6 +422,10 @@ body[data-rail] main { padding-top: 16px; }
   body[data-bare] main { padding-top: 12px; }
 }
 .banner-slot { margin-left: var(--rail); }
+/* An open text's tools float at the top right (reader-tools.tsx), beside Ask AI
+   when it's open: a banner ends before them, so they don't cover its buttons. */
+body[data-rail][data-view="reader"] .banner-slot { padding-right: 168px; }
+body[data-rail][data-view="reader"].chat-open .banner-slot { padding-right: 608px; }
 body[data-rail] .hint { left: var(--text-mid, calc(50% + var(--rail) / 2)); } /* under the text (contents.tsx) */
 /* Slid in over the page (phones, tablets). */
 .rail-slid { animation: rail-in .22s cubic-bezier(.2, .8, .2, 1); }

@@ -1,5 +1,5 @@
 import * as React from "react"
-import { get, isTouch } from "@/app/store"
+import { get, isTouch, useApp } from "@/app/store"
 import { useT } from "@/app/hooks"
 import { init } from "@/app/session"
 import { startReadingClock, noteInput, noteScroll } from "@/app/progress"
@@ -80,13 +80,7 @@ export function App() {
       <ChatPanel />
       <SourceDialog />
       <ConfirmHost />
-      <Toaster
-        position="top-center"
-        offset={{ top: bare ? 16 : 68 }}
-        mobileOffset={{ top: 60, left: 16, right: 16 }}
-        visibleToasts={1}
-        className="lingolens-toaster"
-      />
+      <AppToaster bare={bare} />
     </>
   )
 }
@@ -150,4 +144,35 @@ function useEscape() {
     document.addEventListener("keydown", down)
     return () => document.removeEventListener("keydown", down)
   }, [])
+}
+
+// Notices go at the top, or just below the banner while it's on screen, so
+// neither covers the other.
+function AppToaster({ bare }: { bare: boolean }) {
+  const banner = useApp((s) => s.banner)
+  const [below, setBelow] = React.useState(0)
+  React.useEffect(() => {
+    const update = () => {
+      const el = document.getElementById("banner")
+      setBelow(el ? Math.round(el.getBoundingClientRect().bottom) + 8 : 0)
+    }
+    update()
+    const settled = setTimeout(update, 350) // once the banner has risen into place
+    addEventListener("scroll", update, { passive: true })
+    addEventListener("resize", update)
+    return () => {
+      clearTimeout(settled)
+      removeEventListener("scroll", update)
+      removeEventListener("resize", update)
+    }
+  }, [banner])
+  return (
+    <Toaster
+      position="top-center"
+      offset={{ top: Math.max(bare ? 16 : 68, below) }}
+      mobileOffset={{ top: Math.max(60, below), left: 16, right: 16 }}
+      visibleToasts={1}
+      className="lingolens-toaster"
+    />
+  )
 }
