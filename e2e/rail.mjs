@@ -256,7 +256,7 @@ await page.waitForSelector('#rail-chat-list button');
 check('a text without headings: Contents beside it all the same, empty', await page.isVisible('#toc[data-mode="beside"]')
   && !(await page.$('#toc-list li')) && (await page.textContent('#toc-none')) === 'No headings in this text.');
 const theirs = await page.$$eval('#rail-chat-list button', (bs) => bs.map((x) => x.dataset.id + ':' + x.textContent));
-check('another text: just its own conversations', theirs.length === 1 && theirs[0].startsWith('railchat0001') && theirs[0].includes('What does "by and large" mean?'), theirs.join(' | '));
+check('another text: just its own conversations', theirs.length === 1 && theirs[0].startsWith('railchat0001') && theirs[0].includes('extraordinary results take time') && !theirs[0].includes('by and large'), theirs.join(' | '));
 await page.click('#rail-chat-list button[data-id="railchat0001"]');
 const reopened = await page.waitForFunction(() => document.querySelector('#chat')?.textContent.includes('by and large')
   && document.querySelector('#rail-chat-list button[data-id="railchat0001"]')?.getAttribute('aria-current') === 'true', null, { timeout: 5000 }).then(() => true, () => false);

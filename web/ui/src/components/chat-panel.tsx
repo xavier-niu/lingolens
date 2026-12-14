@@ -130,8 +130,8 @@ function HistoryList({ hidden }: { hidden: boolean }) {
                     data-id={c.id}
                     onClick={() => resumeChat(c.id)}
                   >
-                    <span className="hist-q w-full truncate text-[14px] text-foreground empty:hidden">{c.question || ""}</span>
-                    <span className="hist-quote line-clamp-2 border-l-2 border-(--thread)/50 pl-2 text-[13px] leading-snug text-ink-2">{c.selection}</span>
+                    {/* What was asked about: the text selected, not the first question. */}
+                    <span className="hist-quote line-clamp-2 border-l-2 border-(--thread)/50 pl-2 text-[14px] leading-snug text-foreground">{c.selection}</span>
                     <span className="hist-meta mt-0.5 w-full truncate text-[12px] text-muted-foreground">
                       {meta.map((m, j) => <React.Fragment key={j}>{j > 0 && <span aria-hidden="true"> · </span>}{m}</React.Fragment>)}
                       {c.live && <>{meta.length > 0 && <span aria-hidden="true"> · </span>}<span className="hist-live font-medium text-brand">{t("chat.answering")}</span></>}

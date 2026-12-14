@@ -467,7 +467,8 @@ function Conversations({ book }: { book: Book }) {
                 className="flex w-full flex-col gap-0.5 rounded-lg px-3 py-1.5 text-left transition-colors duration-150 outline-none hover:bg-accent focus-visible:ring-3 focus-visible:ring-ring/35 aria-[current=true]:bg-accent"
                 onClick={() => resumeChat(c.id)}
               >
-                <span className="w-full truncate text-[13.5px] leading-snug text-ink-2">{c.question || c.selection}</span>
+                {/* What was asked about: the text selected, not the first question. */}
+                <span className="w-full truncate text-[13.5px] leading-snug text-ink-2">{c.selection}</span>
                 <span className="w-full truncate text-[11.5px] text-muted-foreground">
                   {[about, c.live ? "" : fmtWhen(c.updatedAt)].filter(Boolean).join(" · ")}
                   {c.live && <>{about && " · "}<span className="font-medium text-brand">{t("chat.answering")}</span></>}
