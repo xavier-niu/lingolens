@@ -116,22 +116,22 @@ check('…and offered only with OpenRouter\'s address', !(await page.isVisible('
 
 // ---- several saved models: named, one the default, deleted
 const rows = () => page.$$eval('#model-list li', (ls) => ls.map((l) => l.querySelector('.model-name').textContent));
-check('the saved model is listed, the default, by its default name', JSON.stringify(await rows()) === JSON.stringify(['OpenRouter/deepseek/deepseek-chatDefault']), JSON.stringify(await rows()));
+check('the saved model is listed, the default, by its default name', JSON.stringify(await rows()) === JSON.stringify(['OpenRouter:deepseek/deepseek-chatDefault']), JSON.stringify(await rows()));
 const openrouterId = await page.getAttribute('#model-list li', 'data-id');
 await page.click('#s-add');
 check('Add Model starts a new one', (await page.inputValue('#s-name')) === '' && (await page.inputValue('#s-key')) === '');
 await page.selectOption('#s-preset', 'deepseek');
-check('its name defaults to provider/model', (await page.getAttribute('#s-name', 'placeholder')) === 'DeepSeek/deepseek-chat');
+check('its name defaults to provider:model', (await page.getAttribute('#s-name', 'placeholder')) === 'DeepSeek:deepseek-chat');
 await page.fill('#s-name', 'Daily reading');
 await page.fill('#s-key', 'sk-second-key');
 await page.click('#s-save');
 await page.waitForFunction(() => document.querySelectorAll('#model-list li').length === 2);
-check('the new model is saved; the default stays', JSON.stringify(await rows()) === JSON.stringify(['OpenRouter/deepseek/deepseek-chatDefault', 'Daily reading']), JSON.stringify(await rows()));
+check('the new model is saved; the default stays', JSON.stringify(await rows()) === JSON.stringify(['OpenRouter:deepseek/deepseek-chatDefault', 'Daily reading']), JSON.stringify(await rows()));
 check('…and the form goes on editing it', (await page.inputValue('#s-name')) === 'Daily reading' && (await page.textContent('#settings-form h3')) === 'Edit Daily reading');
 const daily = await page.$eval('#model-list li:nth-child(2)', (l) => l.dataset.id);
 await page.click(`[data-default="${daily}"]`);
 await page.waitForFunction(() => /is now your default/.test(document.querySelector('#s-status').textContent));
-check('Make Default moves the default', JSON.stringify(await rows()) === JSON.stringify(['OpenRouter/deepseek/deepseek-chat', 'Daily readingDefault']), JSON.stringify(await rows()));
+check('Make Default moves the default', JSON.stringify(await rows()) === JSON.stringify(['OpenRouter:deepseek/deepseek-chat', 'Daily readingDefault']), JSON.stringify(await rows()));
 await page.screenshot({ path: `${OUT}/a-models.png`, fullPage: true });
 await page.click(`[data-delete="${daily}"]`);
 check('deleting asks first', await accept(page));

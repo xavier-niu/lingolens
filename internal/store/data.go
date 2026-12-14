@@ -690,7 +690,7 @@ var ErrKeyAgain = errors.New("the base URL changed, so enter the API key again")
 
 // ProviderConf is one of a user's saved models (no key): the preset it
 // started from ("openrouter", "deepseek"…), a name (empty: the page shows
-// "{preset}/{model}"), and how to reach it.
+// "{preset}:{model}"), and how to reach it.
 type ProviderConf struct {
 	Preset  string `json:"preset"`
 	Name    string `json:"name,omitempty"`

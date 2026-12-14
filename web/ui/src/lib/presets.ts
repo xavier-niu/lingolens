@@ -40,13 +40,13 @@ export interface SavedModel {
   added?: string
 }
 
-// What a saved model is called: its name, or "{preset}/{model}" without one.
+// What a saved model is called: its name, or "{preset}:{model}" without one.
 export function modelName(conf: Partial<SavedModel> | undefined, id = ""): string {
   if (!conf) return ""
   if (conf.name) return conf.name
   const p = PRESETS[conf.preset || id]
   const label = p ? presetLabel(p) : conf.preset || id
-  return conf.model && p?.kind !== "fake" ? `${label}/${conf.model}` : label
+  return conf.model && p?.kind !== "fake" ? `${label}:${conf.model}` : label
 }
 
 // The saved models in the order they were saved (those from before saved

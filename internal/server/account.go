@@ -112,7 +112,7 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 
 type modelRequest struct {
 	Preset  string  `json:"preset"`
-	Name    string  `json:"name"` // empty: the page shows "{preset}/{model}"
+	Name    string  `json:"name"` // empty: the page shows "{preset}:{model}"
 	Kind    string  `json:"kind"`
 	BaseURL string  `json:"base_url"`
 	Model   string  `json:"model"`
