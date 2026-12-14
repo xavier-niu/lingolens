@@ -1,6 +1,6 @@
 # Configuration
 
-LingoLens is configured with command-line flags or environment variables. In Docker, pass environment variables with `-e NAME=value` (or under `environment:` in Compose).
+LingoLens is set up with command-line flags or environment variables, and an admin changes how it behaves in **Settings → Server** (see [Server settings](#server-settings)). In Docker, pass environment variables with `-e NAME=value` (or under `environment:` in Compose).
 
 | Flag / env | Default | Meaning |
 |---|---|---|
@@ -9,15 +9,24 @@ LingoLens is configured with command-line flags or environment variables. In Doc
 | `LINGOLENS_SECRET` | generated into `secret.key` | 32-byte key (hex or base64) that encrypts stored API keys |
 | `LINGOLENS_ADMIN_EMAIL`, `LINGOLENS_ADMIN_PASSWORD` | unset | Create this admin on first start (only while there are no accounts) |
 | `LINGOLENS_SECURE_COOKIES=1` | off | Mark the session cookie `Secure`; set it when serving over HTTPS (e.g. behind a TLS proxy). Without it, the cookie is still `Secure` when a trusted proxy sends `X-Forwarded-Proto: https` |
-| `LINGOLENS_PUBLIC_URL` | from each request | How people reach the app, e.g. `https://read.example.com`; used in the links returned to agents. Set it behind a proxy. |
 | `LINGOLENS_TRUSTED_PROXIES` | loopback and private addresses | Reverse proxies whose `X-Forwarded-For`, `X-Real-IP` and `X-Forwarded-Proto` are believed: addresses or CIDR ranges, separated by commas, or `none`. Sign-in limits count each client's address; behind a proxy that isn't trusted, every client looks like the proxy and shares one limit. See [Behind a reverse proxy](#behind-a-reverse-proxy) |
-| `LINGOLENS_TURNSTILE_SITE_KEY`, `LINGOLENS_TURNSTILE_SECRET` | unset (off) | With both set, sign-in and first-run setup ask [Cloudflare Turnstile](https://developers.cloudflare.com/turnstile/) whether the visitor is a person. See [Turnstile](#turnstile) |
-| `LINGOLENS_MODEL_ALLOW_PRIVATE=1` | off | Let AI base URLs reach private and loopback addresses, such as Ollama or LiteLLM on your own machine or network, and use the environment's `HTTPS_PROXY` for model calls. Turn it on only if everyone with an account may reach that network |
 | `-static` / `LINGOLENS_STATIC_DIR` | embedded | Serve the UI from a directory instead, such as `web/dist` after `make ui` (no Go rebuild needed) |
 | `LINGOLENS_FETCH_ALLOW_PRIVATE=1` | off | Let web-page import reach private and loopback addresses. For local testing only. |
 | `LINGOLENS_DEV_FAKE=1` | off | Enables an offline "Fake" provider for UI development and tests. It does not translate. |
 
-Everything a user saves lives in a SQLite database in the data directory. Keep it on a volume, and back up `secret.key` (or keep `LINGOLENS_SECRET`) together with the database: without it, stored API keys can't be decrypted and users must enter them again.
+Everything a user saves lives in a SQLite database in the data directory. Keep it on a volume, and back up `secret.key` (or keep `LINGOLENS_SECRET`) together with the database: without it, stored API keys and the Turnstile secret can't be decrypted and must be entered again.
+
+## Server settings
+
+An admin changes these in **Settings → Server**; they apply at once, with no restart. Each can also be set in the environment, which wins: the page then shows it locked ("Set on the server"), so a server set up with environment variables works as before.
+
+| Setting | Environment | Default | Meaning |
+|---|---|---|---|
+| Public URL | `LINGOLENS_PUBLIC_URL` | from each request | How people reach the app, e.g. `https://read.example.com`; used in the links returned to agents. Set it behind a proxy |
+| Allow AI models on private networks | `LINGOLENS_MODEL_ALLOW_PRIVATE` (`1` or `0`) | off | Let AI base URLs reach private and loopback addresses, such as Ollama or LiteLLM on your own machine or network, and use the environment's `HTTPS_PROXY` for model calls. Turn it on only if everyone with an account may reach that network |
+| Verify visitors at sign-in | `LINGOLENS_TURNSTILE_SITE_KEY`, `LINGOLENS_TURNSTILE_SECRET` | off | Sign-in and first-run setup ask [Cloudflare Turnstile](https://developers.cloudflare.com/turnstile/) whether the visitor is a person. In the environment it's on with both keys, and off (and locked) with one. See [Turnstile](#turnstile) |
+
+`lingolens settings show` prints what an admin saved (in Docker: `docker exec lingolens /lingolens settings show`).
 
 ## Behind a reverse proxy
 
@@ -29,12 +38,21 @@ A reverse proxy (Caddy, nginx) connects to LingoLens from its own address and te
 
 ## Turnstile
 
-[Cloudflare Turnstile](https://developers.cloudflare.com/turnstile/) puts a "Verify you are human" check on the sign-in page, usually without a puzzle. It is off unless both keys are set.
+[Cloudflare Turnstile](https://developers.cloudflare.com/turnstile/) puts a "Verify you are human" check on the sign-in page, usually without a puzzle. It is off until an admin turns it on.
 
 1. In the Cloudflare dashboard, open **Turnstile**, add a widget for your site's hostname (e.g. `read.example.com`), and copy its site key and secret key.
-2. Start LingoLens with `-e LINGOLENS_TURNSTILE_SITE_KEY=… -e LINGOLENS_TURNSTILE_SECRET=…`.
+2. In LingoLens, open **Settings → Server**, turn on **Verify visitors at sign-in**, paste both keys and choose **Save**.
+3. Complete the check that appears. It is drawn with the new site key and checked with the new secret, so it passes only if the keys belong together and allow this hostname; the keys are saved only then, and a mistake can't lock everyone out.
 
-The sign-in page then loads Cloudflare's script from `challenges.cloudflare.com`, and the server checks each attempt's token with Cloudflare (after the sign-in limits, before the password). If Cloudflare can't be reached, nobody can sign in until it can; remove the keys and restart to turn the check off. Cloudflare's test keys, which always pass, are `1x00000000000000000000AA` (site) and `1x0000000000000000000000000000000AA` (secret).
+The secret key is stored encrypted, like API keys, and never sent back to the browser. The sign-in page then loads Cloudflare's script from `challenges.cloudflare.com`, and the server checks each attempt's token with Cloudflare (after the sign-in limits, before the password). If Cloudflare can't be reached, nobody can sign in until it can.
+
+If the check ever locks everyone out (the widget was deleted in Cloudflare, say), turn it off on the server, where it takes effect within a few seconds:
+
+```sh
+lingolens settings turnstile off                        # in Docker: docker exec lingolens /lingolens settings turnstile off
+```
+
+Keys given in the environment (`-e LINGOLENS_TURNSTILE_SITE_KEY=… -e LINGOLENS_TURNSTILE_SECRET=…`) are used as given, without the check; remove them and restart to turn it off. Cloudflare's test keys, which always pass, are `1x00000000000000000000AA` (site) and `1x0000000000000000000000000000000AA` (secret).
 
 ## Accounts
 
@@ -71,7 +89,7 @@ None of this is sent to other providers.
 
 ## Docker notes
 
-Inside the container, `localhost` refers to the container itself. To reach Ollama or LiteLLM running on the host, use `http://host.docker.internal:…` as the API address (add `--add-host=host.docker.internal:host-gateway` on Linux), and set `LINGOLENS_MODEL_ALLOW_PRIVATE=1`: without it, AI base URLs can only lead to the public internet.
+Inside the container, `localhost` refers to the container itself. To reach Ollama or LiteLLM running on the host, use `http://host.docker.internal:…` as the API address (add `--add-host=host.docker.internal:host-gateway` on Linux), and turn on **Allow AI models on private networks** in **Settings → Server** (or set `LINGOLENS_MODEL_ALLOW_PRIVATE=1`): without it, AI base URLs can only lead to the public internet.
 
 Images are published to Docker Hub as [`xavierniu/lingolens`](https://hub.docker.com/r/xavierniu/lingolens) for `linux/amd64` and `linux/arm64`. Tags: `latest` (the default branch), `X.Y.Z` and `X.Y` (releases), the branch name, and the short commit SHA.
 

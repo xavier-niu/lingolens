@@ -41,20 +41,13 @@ type Options struct {
 	// AllowPrivateFetch lets web-page import reach private and loopback addresses.
 	// Off in production (it would let users probe the server's network); on in tests.
 	AllowPrivateFetch bool
-	// AllowPrivateModel lets AI provider base URLs reach private and loopback
-	// addresses (models on the server's own network, such as Ollama). Off, a
-	// base URL can only lead to the public internet.
-	AllowPrivateModel bool
-	// PublicURL is how people reach the app (e.g. https://read.example.com); used
-	// in links returned to agents. Worked out from each request when empty.
-	PublicURL string
+	// Env holds the server settings the environment gives (public URL,
+	// private AI addresses, Turnstile), which override what an admin saved in
+	// Settings (settings.go).
+	Env EnvSettings
 	// TrustedProxies are the peers (reverse proxies) whose X-Forwarded-For,
 	// X-Real-IP and X-Forwarded-Proto headers are believed; none when empty.
 	TrustedProxies []netip.Prefix
-	// Cloudflare Turnstile ("verify you are human") at sign-in and first-run
-	// setup; off unless both are set.
-	TurnstileSiteKey string
-	TurnstileSecret  string
 	// TurnstileVerifyURL replaces Cloudflare's siteverify endpoint (for tests).
 	TurnstileVerifyURL string
 	Logger             *slog.Logger
@@ -63,10 +56,14 @@ type Options struct {
 type Server struct {
 	opts      Options
 	annotator *annotate.Service
-	http      *http.Client // model calls: kept off private addresses (see provider.NewHTTPClient)
-	limiter   *loginLimiter
-	fetcher   *importer.Fetcher
-	turnstile *http.Client
+	// Model calls: http keeps them off private addresses (see
+	// provider.NewHTTPClient); httpPrivate is for when the settings allow those.
+	http          *http.Client
+	httpPrivate   *http.Client
+	limiter       *loginLimiter
+	fetcher       *importer.Fetcher
+	turnstile     *http.Client
+	settingsCache settingsCache
 }
 
 func New(opts Options) *Server {
@@ -74,12 +71,13 @@ func New(opts Options) *Server {
 		opts.Logger = slog.Default()
 	}
 	return &Server{
-		opts:      opts,
-		annotator: annotate.NewService(),
-		limiter:   newLoginLimiter(),
-		fetcher:   importer.NewFetcher(opts.AllowPrivateFetch),
-		http:      provider.NewHTTPClient(opts.AllowPrivateModel),
-		turnstile: &http.Client{Timeout: 10 * time.Second},
+		opts:        opts,
+		annotator:   annotate.NewService(),
+		limiter:     newLoginLimiter(),
+		fetcher:     importer.NewFetcher(opts.AllowPrivateFetch),
+		http:        provider.NewHTTPClient(false),
+		httpPrivate: provider.NewHTTPClient(true),
+		turnstile:   &http.Client{Timeout: 10 * time.Second},
 	}
 }
 
@@ -102,6 +100,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/admin/users", s.requireAdmin(s.handleCreateUser))
 	mux.HandleFunc("PUT /api/admin/users/{id}/password", s.requireAdmin(s.handleResetPassword))
 	mux.HandleFunc("DELETE /api/admin/users/{id}", s.requireAdmin(s.handleDeleteUser))
+	mux.HandleFunc("GET /api/admin/settings", s.requireAdmin(s.handleGetSettings))
+	mux.HandleFunc("PUT /api/admin/settings", s.requireAdmin(s.handleSaveSettings))
 
 	// The user's library
 	mux.HandleFunc("GET /api/books", s.requireUser(s.handleListBooks))
@@ -187,7 +187,7 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 		"allow_fake":    s.opts.AllowFake,
 		"needs_setup":   s.needsSetup(r),
 		// Set when sign-in asks Cloudflare Turnstile whether this is a person.
-		"turnstile_site_key": s.turnstileSiteKey(),
+		"turnstile_site_key": s.turnstileSiteKey(r.Context()),
 	})
 }
 

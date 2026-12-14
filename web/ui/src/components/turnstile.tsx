@@ -2,8 +2,9 @@ import * as React from "react"
 import { useT } from "@/app/hooks"
 
 // Cloudflare Turnstile ("verify you are human"), shown on the sign-in page when
-// the server has a site key. Cloudflare's script loads only then, from
-// challenges.cloudflare.com, and only once.
+// the server has a site key, and in Settings → Server to check new keys.
+// Cloudflare's script loads only then, from challenges.cloudflare.com, and
+// only once.
 
 interface TurnstileAPI {
   render(el: HTMLElement, opts: Record<string, unknown>): string
@@ -38,7 +39,8 @@ function loadTurnstile(): Promise<TurnstileAPI> {
 // The widget. onToken gets each token it issues, and "" when it has none (not
 // yet, expired, failed). A token is good for one try: a new `attempt` resets
 // the widget for the next one.
-export function Turnstile({ siteKey, lang, attempt, onToken }: {
+export function Turnstile({ id = "login-turnstile", siteKey, lang, attempt, onToken }: {
+  id?: string
   siteKey: string
   lang: string
   attempt: number
@@ -84,7 +86,7 @@ export function Turnstile({ siteKey, lang, attempt, onToken }: {
 
   return (
     <div className="mt-4 min-h-[65px]">
-      <div id="login-turnstile" ref={box} />
+      <div id={id} ref={box} />
       {failed && <p className="m-0 text-[13px] text-destructive">{t("login.verifyLoad")}</p>}
     </div>
   )

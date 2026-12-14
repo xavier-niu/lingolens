@@ -219,7 +219,11 @@ func (s *Server) providerClient(r *http.Request) (provider.Client, provider.Conf
 	if r := conf.Routing; r != nil {
 		cfg.Routing = &provider.Routing{Sort: r.Sort, Order: r.Order, Ignore: r.Ignore}
 	}
-	client, err := provider.New(cfg, s.opts.AllowFake, s.http)
+	hc := s.http
+	if s.settings(r.Context()).AllowPrivateModel {
+		hc = s.httpPrivate
+	}
+	client, err := provider.New(cfg, s.opts.AllowFake, hc)
 	return client, cfg, err
 }
 

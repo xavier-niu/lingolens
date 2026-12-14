@@ -150,7 +150,7 @@ func blockedError(err error) *Error {
 		return nil
 	}
 	return errorf(http.StatusBadRequest, "The base URL leads to a private network address, which this server doesn't connect to. "+
-		"Its admin can allow that with LINGOLENS_MODEL_ALLOW_PRIVATE=1.")
+		"Its admin can allow that in Settings → Server.")
 }
 
 // New returns a client for cfg. Fake clients are only allowed when allowFake is set.

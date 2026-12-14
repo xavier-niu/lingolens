@@ -45,7 +45,7 @@ It runs on your own server and uses your own AI key. One server can host a whole
 ### What you need
 
 - **A computer to run it on:** a small cloud server, a home server or NAS, or your own laptop, with [Docker](https://docs.docker.com/get-docker/) installed.
-- **An API key from an AI provider.** Anthropic (Claude), OpenAI, DeepSeek, OpenRouter, Qwen (通义千问) and Moonshot (Kimi) are built in. Any other OpenAI-compatible API also works, including models on your own machine through Ollama or LiteLLM (allow those with `LINGOLENS_MODEL_ALLOW_PRIVATE=1`: by default the server only connects to AI APIs on the public internet). Each person adds their own key in Settings; keys are stored encrypted and never sent back to the browser.
+- **An API key from an AI provider.** Anthropic (Claude), OpenAI, DeepSeek, OpenRouter, Qwen (通义千问) and Moonshot (Kimi) are built in. Any other OpenAI-compatible API also works, including models on your own machine through Ollama or LiteLLM (an admin allows those in **Settings → Server**: by default the server only connects to AI APIs on the public internet). Each person adds their own key in Settings; keys are stored encrypted and never sent back to the browser.
 
 LingoLens keeps API costs down by glossing paragraphs only as you scroll to them, and remembers the results.
 
@@ -90,17 +90,16 @@ read.example.com {
 }
 ```
 
-Then start LingoLens so it is reachable only through Caddy and knows its public address:
+Then start LingoLens so it is reachable only through Caddy:
 
 ```sh
 docker run -d --name lingolens --restart unless-stopped \
   -p 127.0.0.1:8080:8080 -v lingolens-data:/data \
   -e LINGOLENS_SECURE_COOKIES=1 \
-  -e LINGOLENS_PUBLIC_URL=https://read.example.com \
   xavierniu/lingolens:latest
 ```
 
-To ask Cloudflare whether each visitor to the sign-in page is a person, add its Turnstile keys: `-e LINGOLENS_TURNSTILE_SITE_KEY=… -e LINGOLENS_TURNSTILE_SECRET=…` (see [Turnstile](docs/configuration.md#turnstile)).
+Then, as admin, open **Settings → Server** and enter the public URL (`https://read.example.com`). There you can also turn on Cloudflare Turnstile, which asks whether each visitor to the sign-in page is a person (see [Turnstile](docs/configuration.md#turnstile)).
 
 All settings are listed in [Configuration](docs/configuration.md).
 
@@ -144,7 +143,7 @@ See [Development](docs/development.md) for more.
 2. **Set up your AI model.** Open **Settings**, choose your English level, pick a provider and model, and paste your API key.
 3. **Add something to read.** Choose **Add Source** and paste text, enter a link, or pick a book or PDF. On an empty shelf, **Use a Sample Text** gives you something to try.
 4. **Read.** Glosses appear as you scroll. Tap a word for details, select text to **Ask AI**, and use **Aa** for fonts and text size on this device.
-5. **Invite others.** As admin, add accounts in **Settings → Members**. Each person sets up their own level and AI key.
+5. **Invite others.** As admin, add accounts in **Settings → Members**. Each person sets up their own level and AI key. **Settings → Server** has the settings for the whole server.
 
 ## Learn more
 

@@ -162,6 +162,17 @@ var migrations = []string{
 	INSERT INTO user_ids SELECT COALESCE(MAX(id), 0) FROM users;
 	CREATE TRIGGER user_ids_last AFTER INSERT ON users
 		BEGIN UPDATE user_ids SET last = MAX(last, NEW.id); END;`,
+	// 12: how the server behaves, as an admin set it in Settings (one row).
+	// The Turnstile secret is sealed like API keys.
+	`CREATE TABLE server_settings (
+		id                  INTEGER PRIMARY KEY CHECK (id = 1),
+		public_url          TEXT NOT NULL DEFAULT '',
+		allow_private_model INTEGER NOT NULL DEFAULT 0,
+		turnstile_on        INTEGER NOT NULL DEFAULT 0,
+		turnstile_site_key  TEXT NOT NULL DEFAULT '',
+		turnstile_secret    BLOB
+	);
+	INSERT INTO server_settings (id) VALUES (1);`,
 }
 
 func (s *Store) migrate(ctx context.Context) error {

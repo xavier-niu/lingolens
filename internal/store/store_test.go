@@ -718,3 +718,31 @@ func TestUserIDsNotReused(t *testing.T) {
 		t.Fatalf("new account got id %d, deleted one had %d", c.ID, b.ID)
 	}
 }
+
+func TestServerSettings(t *testing.T) {
+	s := newTestStore(t)
+	v, err := s.ServerSettings(ctx)
+	if err != nil || v != (ServerSettings{}) {
+		t.Fatalf("defaults: %+v %v", v, err)
+	}
+	want := ServerSettings{PublicURL: "https://read.example.com", AllowPrivateModel: true,
+		TurnstileOn: true, TurnstileSiteKey: "site", TurnstileSecret: "the-secret"}
+	if err := s.SaveServerSettings(ctx, want); err != nil {
+		t.Fatal(err)
+	}
+	if v, _ = s.ServerSettings(ctx); v != want {
+		t.Fatalf("saved %+v, read %+v", want, v)
+	}
+	// The secret is sealed at rest.
+	var sealed []byte
+	_ = s.db.QueryRow(`SELECT turnstile_secret FROM server_settings`).Scan(&sealed)
+	if len(sealed) == 0 || bytes.Contains(sealed, []byte("the-secret")) {
+		t.Fatal("Turnstile secret stored in plaintext")
+	}
+	if err := s.TurnstileOff(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if v, _ = s.ServerSettings(ctx); v.TurnstileOn || v.TurnstileSiteKey != "site" || v.TurnstileSecret != "the-secret" {
+		t.Fatalf("after TurnstileOff: %+v", v)
+	}
+}

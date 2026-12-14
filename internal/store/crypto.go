@@ -32,19 +32,29 @@ func newSealer(secret []byte) (*sealer, error) {
 }
 
 func (s *sealer) seal(plaintext []byte, userID int64) []byte {
+	return s.sealFor(plaintext, aad(userID))
+}
+
+func (s *sealer) open(sealed []byte, userID int64) ([]byte, error) {
+	return s.openFor(sealed, aad(userID))
+}
+
+// sealFor and openFor bind the sealed data to what it is (additional data),
+// so it opens only where it was sealed for.
+func (s *sealer) sealFor(plaintext, ad []byte) []byte {
 	nonce := make([]byte, s.aead.NonceSize())
 	if _, err := rand.Read(nonce); err != nil {
 		panic(err)
 	}
-	return s.aead.Seal(nonce, nonce, plaintext, aad(userID))
+	return s.aead.Seal(nonce, nonce, plaintext, ad)
 }
 
-func (s *sealer) open(sealed []byte, userID int64) ([]byte, error) {
+func (s *sealer) openFor(sealed, ad []byte) ([]byte, error) {
 	n := s.aead.NonceSize()
 	if len(sealed) < n {
 		return nil, errors.New("sealed data too short")
 	}
-	return s.aead.Open(nil, sealed[:n], sealed[n:], aad(userID))
+	return s.aead.Open(nil, sealed[:n], sealed[n:], ad)
 }
 
 func aad(userID int64) []byte { return []byte(fmt.Sprintf("lingolens/api-keys/user:%d", userID)) }

@@ -295,13 +295,11 @@ func (f *fakeTurnstile) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func TestTurnstile(t *testing.T) {
 	// Off unless both keys are set.
-	for _, opts := range []Options{{}, {TurnstileSiteKey: "site"}, {TurnstileSecret: "secret"}} {
-		e := newEnv(t, func(s *Server) {
-			s.opts.TurnstileSiteKey, s.opts.TurnstileSecret = opts.TurnstileSiteKey, opts.TurnstileSecret
-		})
+	for _, env := range []EnvSettings{{}, {TurnstileSiteKey: ptr("site")}, {TurnstileSecret: ptr("secret")}} {
+		e := newEnv(t, func(s *Server) { s.opts.Env = env })
 		cfg := decodeJSON[map[string]any](t, e.do(t, e.client(), "GET", "/api/config", nil))
 		if cfg["turnstile_site_key"] != "" {
-			t.Fatalf("site key %q shown with %+v", cfg["turnstile_site_key"], opts)
+			t.Fatalf("site key %q shown with %+v", cfg["turnstile_site_key"], env)
 		}
 		e.signIn(t, "a@example.com", false) // signs in without a token
 	}
@@ -310,7 +308,8 @@ func TestTurnstile(t *testing.T) {
 	verify := httptest.NewServer(cf)
 	defer verify.Close()
 	on := func(s *Server) {
-		s.opts.TurnstileSiteKey, s.opts.TurnstileSecret, s.opts.TurnstileVerifyURL = "test-site", "test-secret", verify.URL
+		s.opts.Env.TurnstileSiteKey, s.opts.Env.TurnstileSecret = ptr("test-site"), ptr("test-secret")
+		s.opts.TurnstileVerifyURL = verify.URL
 	}
 	e := newEnv(t, on)
 	c := e.client()
@@ -375,3 +374,5 @@ func TestTurnstile(t *testing.T) {
 		t.Fatalf("Cloudflare unreachable: %d %v", resp.StatusCode, out)
 	}
 }
+
+func ptr[T any](v T) *T { return &v }

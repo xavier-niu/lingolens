@@ -397,11 +397,12 @@ func (s *Server) handleDeleteToken(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
-// publicURL is the address people use to reach LingoLens: LINGOLENS_PUBLIC_URL
-// when set (behind a proxy), otherwise worked out from the request.
+// publicURL is the address people use to reach LingoLens: the public URL in
+// the settings (Settings → Server, or LINGOLENS_PUBLIC_URL) when set (behind a
+// proxy), otherwise worked out from the request.
 func (s *Server) publicURL(r *http.Request) string {
-	if s.opts.PublicURL != "" {
-		return strings.TrimRight(s.opts.PublicURL, "/")
+	if u := s.settings(r.Context()).PublicURL; u != "" {
+		return strings.TrimRight(u, "/")
 	}
 	scheme := "http"
 	if s.https(r) {

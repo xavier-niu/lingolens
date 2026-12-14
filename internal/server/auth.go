@@ -58,7 +58,7 @@ func (s *Server) requireUser(next http.HandlerFunc) http.HandlerFunc {
 func (s *Server) requireAdmin(next http.HandlerFunc) http.HandlerFunc {
 	return s.requireUser(func(w http.ResponseWriter, r *http.Request) {
 		if !currentUser(r.Context()).IsAdmin {
-			writeError(w, http.StatusForbidden, "Only admins can manage accounts.")
+			writeError(w, http.StatusForbidden, "Only admins can manage accounts and server settings.")
 			return
 		}
 		next(w, r)

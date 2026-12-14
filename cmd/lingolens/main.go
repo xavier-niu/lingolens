@@ -5,6 +5,8 @@
 //	lingolens user list
 //	lingolens user passwd -email you@example.com
 //	lingolens user delete -email you@example.com
+//	lingolens settings show
+//	lingolens settings turnstile off
 package main
 
 import (
@@ -19,6 +21,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"text/tabwriter"
@@ -43,6 +46,8 @@ func main() {
 		err = serve(args)
 	case "user":
 		err = userCmd(args)
+	case "settings":
+		err = settingsCmd(args)
 	case "help", "-h", "--help":
 		usage()
 	default:
@@ -62,6 +67,11 @@ func usage() {
   lingolens user list
   lingolens user passwd -email EMAIL
   lingolens user delete -email EMAIL
+  lingolens settings show
+  lingolens settings turnstile off   turn the sign-in check off (when it locks people out)
+
+Server settings (public URL, private AI addresses, Turnstile) are changed by
+an admin in Settings → Server. Set here, they override that, and show locked.
 
 Environment:
   LINGOLENS_ADDR            listen address (default 127.0.0.1:8080)
@@ -72,9 +82,10 @@ Environment:
   LINGOLENS_SECURE_COOKIES  set to 1 when served over HTTPS (e.g. behind a TLS proxy)
   LINGOLENS_TRUSTED_PROXIES reverse proxies whose X-Forwarded-* headers are believed
                             (addresses or CIDR ranges; default loopback and private; "none")
-  LINGOLENS_MODEL_ALLOW_PRIVATE  set to 1 to let AI base URLs reach private addresses (Ollama)
+  LINGOLENS_PUBLIC_URL      how people reach the app, e.g. https://read.example.com
+  LINGOLENS_MODEL_ALLOW_PRIVATE  1 lets AI base URLs reach private addresses (Ollama), 0 doesn't
   LINGOLENS_TURNSTILE_SITE_KEY, LINGOLENS_TURNSTILE_SECRET
-                            with both set: Cloudflare Turnstile at sign-in
+                            Cloudflare Turnstile at sign-in: on with both, off with one
   LINGOLENS_PASSWORD        password for "user add" / "user passwd" instead of a prompt
 `)
 }
@@ -132,17 +143,9 @@ func serve(args []string) error {
 			return fmt.Errorf("LINGOLENS_TRUSTED_PROXIES: %w", err)
 		}
 	}
-	siteKey := strings.TrimSpace(os.Getenv("LINGOLENS_TURNSTILE_SITE_KEY"))
-	turnstileSecret := strings.TrimSpace(os.Getenv("LINGOLENS_TURNSTILE_SECRET"))
-	switch {
-	case siteKey != "" && turnstileSecret != "":
-		logger.Info("sign-in asks Cloudflare Turnstile whether visitors are people")
-	case siteKey != "" || turnstileSecret != "":
-		logger.Warn("Turnstile is off: set both LINGOLENS_TURNSTILE_SITE_KEY and LINGOLENS_TURNSTILE_SECRET")
-	}
-	allowPrivateModel := os.Getenv("LINGOLENS_MODEL_ALLOW_PRIVATE") == "1"
-	if allowPrivateModel {
-		logger.Warn("AI base URLs may reach private addresses (LINGOLENS_MODEL_ALLOW_PRIVATE=1): give accounts only to people you trust with this server's network")
+	env, err := envSettings(logger)
+	if err != nil {
+		return err
 	}
 
 	srv := &http.Server{
@@ -151,11 +154,8 @@ func serve(args []string) error {
 			Store: st, Static: static, AllowFake: allowFake, Logger: logger,
 			SecureCookies:     os.Getenv("LINGOLENS_SECURE_COOKIES") == "1",
 			AllowPrivateFetch: os.Getenv("LINGOLENS_FETCH_ALLOW_PRIVATE") == "1",
-			AllowPrivateModel: allowPrivateModel,
-			PublicURL:         os.Getenv("LINGOLENS_PUBLIC_URL"),
+			Env:               env,
 			TrustedProxies:    proxies,
-			TurnstileSiteKey:  siteKey,
-			TurnstileSecret:   turnstileSecret,
 		}).Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
@@ -233,6 +233,94 @@ func purgeExpired(ctx context.Context, st *store.Store, logger *slog.Logger) {
 		case <-t.C:
 		}
 	}
+}
+
+// envSettings reads the server settings the environment gives. Each one set
+// overrides what an admin saved in Settings → Server.
+func envSettings(logger *slog.Logger) (server.EnvSettings, error) {
+	var env server.EnvSettings
+	nonEmpty := func(key string) *string {
+		if v := strings.TrimSpace(os.Getenv(key)); v != "" {
+			return &v
+		}
+		return nil
+	}
+	env.PublicURL = nonEmpty("LINGOLENS_PUBLIC_URL")
+	if v := nonEmpty("LINGOLENS_MODEL_ALLOW_PRIVATE"); v != nil {
+		on, err := strconv.ParseBool(*v)
+		if err != nil {
+			return env, fmt.Errorf("LINGOLENS_MODEL_ALLOW_PRIVATE must be 1 or 0, not %q", *v)
+		}
+		env.AllowPrivateModel = &on
+		if on {
+			logger.Warn("AI base URLs may reach private addresses (LINGOLENS_MODEL_ALLOW_PRIVATE=1): give accounts only to people you trust with this server's network")
+		}
+	}
+	env.TurnstileSiteKey = nonEmpty("LINGOLENS_TURNSTILE_SITE_KEY")
+	env.TurnstileSecret = nonEmpty("LINGOLENS_TURNSTILE_SECRET")
+	switch {
+	case env.TurnstileSiteKey != nil && env.TurnstileSecret != nil:
+		logger.Info("sign-in asks Cloudflare Turnstile whether visitors are people (keys from the environment)")
+	case env.TurnstileSiteKey != nil || env.TurnstileSecret != nil:
+		logger.Warn("Turnstile is off, and can't be turned on in Settings: set both LINGOLENS_TURNSTILE_SITE_KEY and LINGOLENS_TURNSTILE_SECRET, or neither")
+	}
+	return env, nil
+}
+
+// ---------------------------------------------------------------- server settings
+
+// settingsCmd shows the server settings an admin saved, and turns Turnstile
+// off: the way back in when the sign-in check locks everyone out. A running
+// server notices within a few seconds.
+func settingsCmd(args []string) error {
+	fl := flag.NewFlagSet("settings", flag.ExitOnError)
+	dataDir := fl.String("data", envOr("LINGOLENS_DATA", "data"), "data directory")
+	_ = fl.Parse(args)
+	args = fl.Args()
+	st, err := openStore(*dataDir)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	ctx := context.Background()
+	envNote := func(keys ...string) string {
+		for _, k := range keys {
+			if strings.TrimSpace(os.Getenv(k)) != "" {
+				return fmt.Sprintf("   (overridden here by %s)", k)
+			}
+		}
+		return ""
+	}
+	switch strings.Join(args, " ") {
+	case "show", "":
+		v, err := st.ServerSettings(ctx)
+		if err != nil {
+			return err
+		}
+		onOff := map[bool]string{true: "on", false: "off"}
+		url := v.PublicURL
+		if url == "" {
+			url = "(from each request)"
+		}
+		fmt.Printf("Public URL:              %s%s\n", url, envNote("LINGOLENS_PUBLIC_URL"))
+		fmt.Printf("Private AI addresses:    %s%s\n", map[bool]string{true: "allowed", false: "refused"}[v.AllowPrivateModel], envNote("LINGOLENS_MODEL_ALLOW_PRIVATE"))
+		fmt.Printf("Turnstile at sign-in:    %s%s\n", onOff[v.TurnstileOn], envNote("LINGOLENS_TURNSTILE_SITE_KEY", "LINGOLENS_TURNSTILE_SECRET"))
+		if v.TurnstileSiteKey != "" {
+			fmt.Printf("Turnstile site key:      %s (secret %s)\n", v.TurnstileSiteKey, map[bool]string{true: "saved", false: "missing"}[v.TurnstileSecret != ""])
+		}
+	case "turnstile off":
+		if err := st.TurnstileOff(ctx); err != nil {
+			return err
+		}
+		fmt.Println("Turned Turnstile off: sign-in no longer asks Cloudflare. Its keys are kept; an admin can turn it on again in Settings → Server.")
+		if n := envNote("LINGOLENS_TURNSTILE_SITE_KEY", "LINGOLENS_TURNSTILE_SECRET"); n != "" {
+			fmt.Println("But the server's environment sets Turnstile, and wins: remove LINGOLENS_TURNSTILE_SITE_KEY and LINGOLENS_TURNSTILE_SECRET, then restart it.")
+		}
+	default:
+		usage()
+		return fmt.Errorf("unknown settings command %q", strings.Join(args, " "))
+	}
+	return nil
 }
 
 // ---------------------------------------------------------------- user management

@@ -1,5 +1,5 @@
 import * as React from "react"
-import { BookOpenText, Bot, Check, ChevronLeft, Copy, Download, Eye, EyeOff, KeyRound, LogOut, MousePointerClick, Smartphone, Sparkles, UserRound, Users } from "lucide-react"
+import { BookOpenText, Bot, Check, ChevronLeft, Copy, Download, Eye, EyeOff, KeyRound, Lock, LogOut, MousePointerClick, Server, Smartphone, Sparkles, UserRound, Users } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { api } from "@/lib/api.js"
 import { PRESETS, presetLabel } from "@/lib/presets"
@@ -24,6 +24,7 @@ import { Label } from "@/components/ui/label"
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { Spinner } from "@/components/ui/spinner"
 import { Switch } from "@/components/ui/switch"
+import { Turnstile } from "@/components/turnstile"
 
 const SECTIONS = [
   { id: "set-profile-h", key: "profile.title", icon: UserRound },
@@ -33,6 +34,7 @@ const SECTIONS = [
   { id: "set-agent-h", key: "agent.title", icon: Bot },
   { id: "set-account-h", key: "account.title", icon: KeyRound },
   { id: "set-members-h", key: "members.title", icon: Users, admin: true },
+  { id: "set-server-h", key: "server.title", icon: Server, admin: true },
 ]
 
 export function SettingsView() {
@@ -68,6 +70,7 @@ export function SettingsView() {
           <AgentSection />
           <AccountSection shown={shown} />
           {me?.is_admin && <MembersSection shown={shown} />}
+          {me?.is_admin && <ServerSection shown={shown} />}
         </div>
       </div>
     </section>
@@ -789,6 +792,203 @@ function MembersSection({ shown }: { shown: boolean }) {
             <span id="m-status" role="status" className={status}>{memberStatus}</span>
             <span className="flex-1" />
             <Button type="submit" disabled={busy} aria-busy={busy || undefined}>{busy && <Spinner />}{t("members.create")}</Button>
+          </div>
+        </form>
+      </Block>
+    </Section>
+  )
+}
+
+// ------------------------------------------------------------------ server (admins)
+
+interface ServerSettings {
+  public_url: { value: string; locked: boolean }
+  allow_private_model: { value: boolean; locked: boolean }
+  turnstile: { on: boolean; site_key: string; has_secret: boolean; locked: boolean }
+}
+
+// Set in the server's environment, which wins over this page.
+function LockedTag() {
+  const t = useT()
+  return (
+    <span className="locked-tag inline-flex items-center gap-1 rounded-full bg-muted px-2 py-px text-[11px] font-medium text-muted-foreground">
+      <Lock className="size-3" strokeWidth={2} />{t("server.locked")}
+    </span>
+  )
+}
+
+// How the server behaves for everyone: its public URL, whether AI base URLs may
+// reach private addresses, and Cloudflare Turnstile at sign-in. Turning
+// Turnstile on, or changing its keys, first needs the check to pass with the
+// new keys, so a mistake can't lock everyone out.
+function ServerSection({ shown }: { shown: boolean }) {
+  const t = useT()
+  const lang = useApp((s) => s.lang)
+  const [saved, setSaved] = React.useState<ServerSettings | null>(null)
+  const [url, setUrl] = React.useState("")
+  const [allowPrivate, setAllowPrivate] = React.useState(false)
+  const [msg, setMsg] = React.useState("")
+  const [busy, setBusy] = React.useState(false)
+  const [tsOn, setTsOn] = React.useState(false)
+  const [site, setSite] = React.useState("")
+  const [secret, setSecret] = React.useState("")
+  const [tsMsg, setTsMsg] = React.useState("")
+  const [tsBusy, setTsBusy] = React.useState(false)
+  const [checking, setChecking] = React.useState(false)
+  const [attempt, setAttempt] = React.useState(0)
+
+  const show = React.useCallback((v: ServerSettings) => {
+    setSaved(v)
+    setUrl(v.public_url.value)
+    setAllowPrivate(v.allow_private_model.value)
+    setTsOn(v.turnstile.on)
+    setSite(v.turnstile.site_key)
+    setSecret("")
+    setChecking(false)
+  }, [])
+
+  React.useEffect(() => {
+    if (!shown) return
+    setMsg("")
+    setTsMsg("")
+    api("GET", "/api/admin/settings").then(show).catch((err: any) => setMsg(err.message))
+  }, [shown, show])
+
+  if (!saved) {
+    return (
+      <Section id="set-server-h" sectionId="server-section" title={t("server.title")} note={t("server.note")}>
+        <Block><span id="srv-status" role="status" className={status}>{msg}</span></Block>
+      </Section>
+    )
+  }
+
+  const saveServer = async () => {
+    const body: Record<string, unknown> = {}
+    if (!saved.public_url.locked) body.public_url = url.trim()
+    if (!saved.allow_private_model.locked) body.allow_private_model = allowPrivate
+    setBusy(true)
+    try {
+      show(await api("PUT", "/api/admin/settings", body))
+      setMsg(t("settings.saved"))
+    } catch (err: any) {
+      setMsg(err.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const ts = saved.turnstile
+  // Turning it on, or new keys while it's on, needs the check with the new keys.
+  const needsCheck = tsOn && (!ts.on || site.trim() !== ts.site_key || secret.trim() !== "")
+  const saveTurnstile = async (token = "") => {
+    if (tsOn && (!site.trim() || (!secret.trim() && !ts.has_secret))) {
+      setTsMsg(t("server.tsMissing"))
+      return
+    }
+    if (needsCheck && !token) {
+      setChecking(true)
+      setTsMsg(t("server.tsCheck"))
+      return
+    }
+    const body: Record<string, unknown> = { on: tsOn, site_key: site.trim(), token }
+    if (secret.trim()) body.secret = secret.trim()
+    setTsBusy(true)
+    try {
+      show(await api("PUT", "/api/admin/settings", { turnstile: body }))
+      setTsMsg(t("settings.saved"))
+    } catch (err: any) {
+      // One try per click: a failed check isn't tried again on its own.
+      setChecking(false)
+      setTsMsg(err.code === "turnstile" ? t("server.tsFailed") : err.code === "turnstile_unavailable" ? t("server.tsDown") : err.message)
+    } finally {
+      setTsBusy(false)
+      setAttempt((n) => n + 1)
+    }
+  }
+  const edited = () => { setTsMsg(""); setChecking(false) }
+
+  return (
+    <Section id="set-server-h" sectionId="server-section" title={t("server.title")} note={t("server.note")}>
+      <Block>
+        <form id="server-form" noValidate className="grid gap-4" onSubmit={(e) => { e.preventDefault(); saveServer() }} onInput={() => setMsg("")}>
+          <div className="grid gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <Label htmlFor="srv-url">{t("server.url")}</Label>
+              {saved.public_url.locked && <LockedTag />}
+            </div>
+            <Input
+              id="srv-url" name="public_url" type="url" inputMode="url" autoComplete="off" spellCheck={false} className="h-10"
+              placeholder="https://read.example.com" value={url} disabled={saved.public_url.locked} onChange={(e) => setUrl(e.target.value)}
+            />
+            <p className="m-0 text-[13px] text-muted-foreground">{t("server.urlHelp")}</p>
+          </div>
+          <div className="flex items-start justify-between gap-4 border-t pt-4">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <Label htmlFor="srv-private" className="text-[15px] font-semibold">{t("server.private")}</Label>
+                {saved.allow_private_model.locked && <LockedTag />}
+              </div>
+              <p className="mt-0.5 mb-0 text-[13px] text-muted-foreground">{t("server.privateHelp")}</p>
+            </div>
+            <Switch
+              id="srv-private" checked={allowPrivate} disabled={saved.allow_private_model.locked}
+              onCheckedChange={(on) => { setAllowPrivate(on); setMsg("") }}
+            />
+          </div>
+          <div className="row flex items-center gap-3 border-t pt-4">
+            <span id="srv-status" role="status" className={status}>{msg}</span>
+            <span className="flex-1" />
+            <Button
+              type="submit" id="srv-save" disabled={busy || (saved.public_url.locked && saved.allow_private_model.locked)}
+              aria-busy={busy || undefined} className="min-w-20"
+            >
+              {busy && <Spinner />}{t("server.save")}
+            </Button>
+          </div>
+        </form>
+      </Block>
+      <Block>
+        <form id="turnstile-form" noValidate className="grid gap-4" onSubmit={(e) => { e.preventDefault(); saveTurnstile() }} onInput={edited}>
+          <div className="flex items-start justify-between gap-4">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="m-0 text-[15px] font-semibold">{t("server.ts")}</h3>
+                {ts.locked && <LockedTag />}
+              </div>
+              <p className="mt-0.5 mb-0 text-[13px] text-muted-foreground">{t("server.tsHelp")}</p>
+            </div>
+            <Switch id="ts-on" aria-label={t("server.ts")} checked={tsOn} disabled={ts.locked} onCheckedChange={(on) => { setTsOn(on); edited() }} />
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div className="grid gap-2">
+              <Label htmlFor="ts-site">{t("server.tsSite")}</Label>
+              <Input
+                id="ts-site" name="turnstile_site_key" autoComplete="off" spellCheck={false} className="h-10 font-mono text-[13px]"
+                placeholder="0x4AAAA…" value={site} disabled={ts.locked} onChange={(e) => setSite(e.target.value)}
+              />
+            </div>
+            <div className="grid gap-2">
+              <Label htmlFor="ts-secret">{t("server.tsSecret")}</Label>
+              <Input
+                id="ts-secret" name="turnstile_secret" type="password" autoComplete="off" spellCheck={false} className="h-10 font-mono text-[13px]"
+                placeholder={ts.has_secret ? t("server.tsSecretSaved") : "0x4AAAA…"} value={secret} disabled={ts.locked}
+                onChange={(e) => setSecret(e.target.value)}
+              />
+            </div>
+          </div>
+          {checking && needsCheck && site.trim() && (
+            <Turnstile
+              id="ts-check" siteKey={site.trim()} lang={lang} attempt={attempt}
+              onToken={(token) => { if (token && !tsBusy) saveTurnstile(token) }}
+            />
+          )}
+          <p className="m-0 text-[13px] text-muted-foreground">{t("server.tsRescue")}</p>
+          <div className="row flex items-center gap-3 border-t pt-4">
+            <span id="ts-status" role="status" className={status}>{tsMsg}</span>
+            <span className="flex-1" />
+            <Button type="submit" id="ts-save" disabled={tsBusy || ts.locked} aria-busy={tsBusy || undefined} className="min-w-20">
+              {tsBusy && <Spinner />}{t("server.save")}
+            </Button>
           </div>
         </form>
       </Block>
