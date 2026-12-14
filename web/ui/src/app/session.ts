@@ -29,17 +29,19 @@ const CONFIG_KEY = "lingolens.config"
 
 // ------------------------------------------------------------------ providers
 
-// The signed-in user's model settings, as the server reports them: the active
-// preset, its configuration, and whether a key is saved (never the key itself).
+// The model the signed-in user has in use, as the server reports it: its ID,
+// preset, configuration, and whether a key is saved (never the key itself).
 export function activeModel() {
   const m = get().model || {}
-  const preset: string = m.active || ""
-  const conf = m.providers?.[preset] || {}
+  const id: string = m.active || ""
+  const conf = m.providers?.[id] || {}
+  const preset: string = id ? conf.preset || id : ""
   return {
+    id,
     preset,
     kind: conf.kind || PRESETS[preset]?.kind || "",
     model: conf.model || "",
-    hasKey: !!m.has_key?.[preset],
+    hasKey: !!m.has_key?.[id],
   }
 }
 

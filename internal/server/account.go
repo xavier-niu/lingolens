@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/xavier-niu/lingolens/internal/levels"
 	"github.com/xavier-niu/lingolens/internal/provider"
@@ -111,6 +112,7 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 
 type modelRequest struct {
 	Preset  string  `json:"preset"`
+	Name    string  `json:"name"` // empty: the page shows "{preset}/{model}"
 	Kind    string  `json:"kind"`
 	BaseURL string  `json:"base_url"`
 	Model   string  `json:"model"`
@@ -164,51 +166,142 @@ func cleanRouting(r *store.Routing) (*store.Routing, error) {
 	return &store.Routing{Sort: sort, Order: order, Ignore: ignore}, nil
 }
 
-func (s *Server) handleSaveModel(w http.ResponseWriter, r *http.Request) {
-	u := currentUser(r.Context())
-	var req modelRequest
-	if !decode(w, r, &req) {
-		return
-	}
+// A preset's name, as the page knows them: "openrouter", "deepseek".
+var presetRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,39}$`)
+
+// modelConf checks a saved model as given, answering the request if it
+// can't be saved.
+func (s *Server) modelConf(w http.ResponseWriter, req modelRequest) (store.ProviderConf, bool) {
 	switch req.Kind {
 	case "openai", "anthropic":
 	case "fake":
 		if !s.opts.AllowFake {
 			writeError(w, http.StatusBadRequest, "The fake provider is not enabled on this server.")
-			return
+			return store.ProviderConf{}, false
 		}
 	default:
 		writeError(w, http.StatusBadRequest, "Choose a provider.")
-		return
+		return store.ProviderConf{}, false
 	}
-	conf := store.ProviderConf{Kind: req.Kind, BaseURL: strings.TrimSpace(req.BaseURL), Model: strings.TrimSpace(req.Model)}
+	preset := strings.TrimSpace(req.Preset)
+	if !presetRe.MatchString(preset) {
+		writeError(w, http.StatusBadRequest, "Choose a provider.")
+		return store.ProviderConf{}, false
+	}
+	name := strings.Join(strings.Fields(req.Name), " ")
+	if utf8.RuneCountInString(name) > 60 {
+		writeError(w, http.StatusBadRequest, "Keep the name to 60 characters.")
+		return store.ProviderConf{}, false
+	}
+	conf := store.ProviderConf{Preset: preset, Name: name, Kind: req.Kind, BaseURL: strings.TrimSpace(req.BaseURL), Model: strings.TrimSpace(req.Model)}
 	if conf.BaseURL != "" {
 		u, err := url.Parse(conf.BaseURL)
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil {
 			writeError(w, http.StatusBadRequest, "Enter the base URL as http:// or https:// and an address, such as https://api.openai.com/v1.")
-			return
+			return store.ProviderConf{}, false
 		}
 	}
 	if req.Kind == "openai" {
 		routing, err := cleanRouting(req.Routing)
 		if err != nil {
 			writeError(w, http.StatusBadRequest, sentence(err))
-			return
+			return store.ProviderConf{}, false
 		}
 		conf.Routing = routing
 	}
-	ms, err := s.opts.Store.SaveProvider(r.Context(), u.ID, req.Preset, conf, req.APIKey)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, sentence(err))
-		return
-	}
-	writeJSON(w, http.StatusOK, ms)
+	return conf, true
 }
 
-// providerClient builds a client from the signed-in user's saved provider and key.
+// writeModelResult answers a change to the saved models.
+func (s *Server) writeModelResult(w http.ResponseWriter, ms store.ModelSettings, err error) {
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		writeError(w, http.StatusNotFound, "That model isn't saved.")
+	case err != nil:
+		writeError(w, http.StatusBadRequest, sentence(err))
+	default:
+		writeJSON(w, http.StatusOK, ms)
+	}
+}
+
+// handleSaveModel saves the model of a preset, as when there was one of each:
+// its ID is the preset's name.
+func (s *Server) handleSaveModel(w http.ResponseWriter, r *http.Request) {
+	var req modelRequest
+	if !decode(w, r, &req) {
+		return
+	}
+	conf, ok := s.modelConf(w, req)
+	if !ok {
+		return
+	}
+	ms, err := s.opts.Store.SaveProvider(r.Context(), currentUser(r.Context()).ID, conf.Preset, conf, req.APIKey)
+	s.writeModelResult(w, ms, err)
+}
+
+// handleAddModel saves another model: the default only if there was none.
+func (s *Server) handleAddModel(w http.ResponseWriter, r *http.Request) {
+	var req modelRequest
+	if !decode(w, r, &req) {
+		return
+	}
+	conf, ok := s.modelConf(w, req)
+	if !ok {
+		return
+	}
+	ms, err := s.opts.Store.AddProvider(r.Context(), currentUser(r.Context()).ID, store.NewModelID(), conf, req.APIKey)
+	s.writeModelResult(w, ms, err)
+}
+
+// handleEditModel changes a saved model, leaving the default as it was.
+func (s *Server) handleEditModel(w http.ResponseWriter, r *http.Request) {
+	var req modelRequest
+	if !decode(w, r, &req) {
+		return
+	}
+	conf, ok := s.modelConf(w, req)
+	if !ok {
+		return
+	}
+	ms, err := s.opts.Store.UpdateProvider(r.Context(), currentUser(r.Context()).ID, r.PathValue("id"), conf, req.APIKey)
+	s.writeModelResult(w, ms, err)
+}
+
+// handleUseModel makes a saved model the default: {id}.
+func (s *Server) handleUseModel(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		ID string `json:"id"`
+	}
+	if !decode(w, r, &req) {
+		return
+	}
+	ms, err := s.opts.Store.UseProvider(r.Context(), currentUser(r.Context()).ID, req.ID)
+	s.writeModelResult(w, ms, err)
+}
+
+func (s *Server) handleDeleteModel(w http.ResponseWriter, r *http.Request) {
+	ms, err := s.opts.Store.DeleteProvider(r.Context(), currentUser(r.Context()).ID, r.PathValue("id"))
+	s.writeModelResult(w, ms, err)
+}
+
+// providerClient builds a client from the signed-in user's default model
+// and its key.
 func (s *Server) providerClient(r *http.Request) (provider.Client, provider.Config, error) {
+	return s.providerClientFor(r, "")
+}
+
+// providerClientFor builds a client from one of the user's saved models (""
+// for the default).
+func (s *Server) providerClientFor(r *http.Request, id string) (provider.Client, provider.Config, error) {
 	u := currentUser(r.Context())
-	_, conf, key, err := s.opts.Store.ActiveProvider(r.Context(), u.ID)
+	var conf store.ProviderConf
+	var key string
+	var err error
+	if id == "" {
+		_, conf, key, err = s.opts.Store.ActiveProvider(r.Context(), u.ID)
+	} else if conf, key, err = s.opts.Store.Provider(r.Context(), u.ID, id); errors.Is(err, store.ErrNotFound) {
+		return nil, provider.Config{}, &provider.Error{Msg: "That model isn't saved any more. Choose another.", Status: http.StatusNotFound}
+	}
 	if errors.Is(err, store.ErrNotFound) {
 		return nil, provider.Config{}, &provider.Error{Msg: "Choose an AI model in Settings first.", Status: http.StatusBadRequest}
 	}

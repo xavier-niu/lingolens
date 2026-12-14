@@ -607,5 +607,39 @@ const gone = await rp.waitForFunction(() => !document.querySelector('#banner') &
 check('…and closes the toast', gone, `banner ${await rp.isVisible('#banner')}, toast ${await rp.isVisible('#toast-gloss')}`);
 await rp.close();
 
+// Ask AI: answered by the default model, or another one saved, chosen there.
+const mp = await ctx.newPage();
+mp.on('pageerror', (e) => errors.push(String(e)));
+await mp.goto(BASE + '#/read/' + retryBook.id);
+await mp.waitForSelector('#article p');
+const second = await mp.evaluate(() => fetch('/api/me/models', {
+  method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ preset: 'fake', kind: 'fake', name: 'Second fake' }),
+}).then((r) => r.json()).then((ms) => ms.saved));
+await mp.reload();
+await mp.waitForSelector('#article p');
+await mp.evaluate(() => {
+  const p = document.querySelector('#article p');
+  const r = document.createRange(); r.selectNodeContents(p);
+  getSelection().removeAllRanges(); getSelection().addRange(r);
+});
+const mb = await mp.$eval('#article p', (p) => { const b = p.getBoundingClientRect(); return { x: b.left + 30, y: b.top + 10 }; });
+await mp.mouse.move(mb.x, mb.y); await mp.mouse.up();
+await mp.waitForSelector('#ask-fab:not([hidden])');
+await mp.click('#ask-fab');
+await mp.waitForSelector('#chat-model');
+const opts = await mp.$$eval('#chat-model option', (os) => os.map((o) => o.textContent));
+check('Ask AI offers the saved models, the default first chosen', opts.length === 2 && opts.includes('Second fake')
+  && (await mp.$eval('#chat-model', (x) => x.selectedOptions[0].textContent)).endsWith('(default)'), JSON.stringify(opts));
+await mp.selectOption('#chat-model', second);
+const sent = mp.waitForRequest('**/api/chat');
+await mp.click('#chat-chips .chip');
+check('…and asks the one chosen', (await sent).postDataJSON().model === second);
+await mp.waitForFunction(() => document.querySelector('.msg.assistant:not(.pending)'));
+await mp.screenshot({ path: `${OUT}/d-chat-model.png` });
+const defaultNow = await mp.evaluate(() => fetch('/api/me').then((r) => r.json()).then((m) => m.model.active));
+check('…without changing the default', defaultNow !== second);
+await mp.evaluate((id) => fetch('/api/me/models/' + id, { method: 'DELETE' }), second);
+await mp.close();
+
 check('no console/page errors', errors.length === 0, errors.join(' | '));
 await browser.close();

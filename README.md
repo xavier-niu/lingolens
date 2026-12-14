@@ -140,7 +140,7 @@ See [Development](docs/development.md) for more.
 ## First steps
 
 1. **Create your account.** On a new server, the first visit asks for the admin's email and password.
-2. **Set up your AI model.** Open **Settings**, choose your English level, pick a provider and model, and paste your API key.
+2. **Set up your AI model.** Open **Settings**, choose your English level, pick a provider and model, and paste your API key. You can save several models (say, a free one and a paid one): one is the default for glosses, and Ask AI lets you pick another for a conversation.
 3. **Add something to read.** Choose **Add Source** and paste text, enter a link, or pick a book or PDF. On an empty shelf, **Use a Sample Text** gives you something to try.
 4. **Read.** Glosses appear as you scroll. Tap a word for details, select text to **Ask AI**, and use **Aa** for fonts and text size on this device.
 5. **Invite others.** As admin, add accounts in **Settings → Members**. Each person sets up their own level and AI key. **Settings → Server** has the settings for the whole server.

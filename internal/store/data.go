@@ -1,12 +1,17 @@
 package store
 
 import (
+	"cmp"
 	"context"
+	"crypto/rand"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -683,13 +688,20 @@ func (s *Store) ClearKnown(ctx context.Context, userID int64) error {
 // without the key to send there.
 var ErrKeyAgain = errors.New("the base URL changed, so enter the API key again")
 
-// ProviderConf is a user's configuration for one provider preset (no key).
+// ProviderConf is one of a user's saved models (no key): the preset it
+// started from ("openrouter", "deepseek"…), a name (empty: the page shows
+// "{preset}/{model}"), and how to reach it.
 type ProviderConf struct {
+	Preset  string `json:"preset"`
+	Name    string `json:"name,omitempty"`
 	Kind    string `json:"kind"`
 	BaseURL string `json:"base_url"`
 	Model   string `json:"model"`
 	// Routing is how OpenRouter picks the provider serving the model.
 	Routing *Routing `json:"routing,omitempty"`
+	// Added is when it was saved first, which orders the list; empty for
+	// those from before there could be several of one preset.
+	Added string `json:"added,omitempty"`
 }
 
 // Routing is OpenRouter's choice among a model's providers: what to prefer
@@ -701,11 +713,33 @@ type Routing struct {
 	Ignore []string `json:"ignore,omitempty"`
 }
 
-// ModelSettings is what the browser may see: never the keys, only whether one is set.
+// ModelSettings is what the browser may see: a user's saved models by ID,
+// the default (Active: glosses and look-ups use it, and Ask AI unless told
+// otherwise), and which have a key (never the keys). Saved is the model a
+// save was for.
 type ModelSettings struct {
 	Active    string                  `json:"active"`
 	Providers map[string]ProviderConf `json:"providers"`
 	HasKey    map[string]bool         `json:"has_key"`
+	Saved     string                  `json:"saved,omitempty"`
+}
+
+// MaxModels is how many models one user can save.
+const MaxModels = 20
+
+// ErrTooManyModels refuses a model past MaxModels.
+var ErrTooManyModels = fmt.Errorf("you can save at most %d models; delete one first", MaxModels)
+
+// A saved model's ID: one made by NewModelID, or, from before there could be
+// several, its preset's name ("openrouter").
+// ("active" names the one in use in the API's paths.)
+var modelIDRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,39}$`)
+
+// NewModelID names a newly saved model.
+func NewModelID() string {
+	b := make([]byte, 5)
+	_, _ = rand.Read(b)
+	return "m-" + hex.EncodeToString(b)
 }
 
 func (s *Store) loadModel(ctx context.Context, userID int64) (string, map[string]ProviderConf, map[string]string, error) {
@@ -721,6 +755,12 @@ func (s *Store) loadModel(ctx context.Context, userID int64) (string, map[string
 		return "", nil, nil, err
 	}
 	_ = json.Unmarshal([]byte(providers), &confs)
+	for id, c := range confs {
+		if c.Preset == "" { // saved when the ID was the preset
+			c.Preset = id
+			confs[id] = c
+		}
+	}
 	if len(sealed) > 0 {
 		plain, err := s.sealer.open(sealed, userID)
 		if err != nil {
@@ -729,6 +769,15 @@ func (s *Store) loadModel(ctx context.Context, userID int64) (string, map[string
 		_ = json.Unmarshal(plain, &keys)
 	}
 	return active, confs, keys, nil
+}
+
+func (s *Store) writeModel(ctx context.Context, userID int64, active string, confs map[string]ProviderConf, keys map[string]string) error {
+	pj, _ := json.Marshal(confs)
+	kj, _ := json.Marshal(keys)
+	_, err := s.db.ExecContext(ctx, `INSERT INTO model_settings (user_id, active, providers, sealed_keys) VALUES (?, ?, ?, ?)
+		ON CONFLICT (user_id) DO UPDATE SET active = excluded.active, providers = excluded.providers, sealed_keys = excluded.sealed_keys`,
+		userID, active, string(pj), s.sealer.seal(kj, userID))
+	return err
 }
 
 func (s *Store) GetModelSettings(ctx context.Context, userID int64) (ModelSettings, error) {
@@ -743,49 +792,137 @@ func (s *Store) GetModelSettings(ctx context.Context, userID int64) (ModelSettin
 	return ModelSettings{Active: active, Providers: confs, HasKey: has}, nil
 }
 
-// ActiveProvider returns the user's selected provider configuration and its key.
+// Provider returns one of the user's saved models, and its key.
+func (s *Store) Provider(ctx context.Context, userID int64, id string) (ProviderConf, string, error) {
+	_, confs, keys, err := s.loadModel(ctx, userID)
+	if err != nil {
+		return ProviderConf{}, "", err
+	}
+	conf, ok := confs[id]
+	if !ok {
+		return ProviderConf{}, "", ErrNotFound
+	}
+	return conf, keys[id], nil
+}
+
+// ActiveProvider returns the user's default model, and its key.
 func (s *Store) ActiveProvider(ctx context.Context, userID int64) (string, ProviderConf, string, error) {
 	active, confs, keys, err := s.loadModel(ctx, userID)
 	if err != nil {
 		return "", ProviderConf{}, "", err
 	}
-	if active == "" {
+	conf, ok := confs[active]
+	if active == "" || !ok {
 		return "", ProviderConf{}, "", ErrNotFound
 	}
-	return active, confs[active], keys[active], nil
+	return active, conf, keys[active], nil
 }
 
-// SaveProvider stores a preset's configuration and makes it the active one.
+// SaveProvider stores the saved model id, new or not, and makes it the
+// default, as when there was one model of each preset.
 // key == nil keeps the stored key; a pointer to "" removes it.
-func (s *Store) SaveProvider(ctx context.Context, userID int64, preset string, conf ProviderConf, key *string) (ModelSettings, error) {
-	preset = strings.TrimSpace(preset)
-	if preset == "" || len(preset) > 40 {
+func (s *Store) SaveProvider(ctx context.Context, userID int64, id string, conf ProviderConf, key *string) (ModelSettings, error) {
+	return s.saveProvider(ctx, userID, id, conf, key, false, true)
+}
+
+// AddProvider saves another model as id. It is the default only if there
+// was none.
+func (s *Store) AddProvider(ctx context.Context, userID int64, id string, conf ProviderConf, key *string) (ModelSettings, error) {
+	return s.saveProvider(ctx, userID, id, conf, key, false, false)
+}
+
+// UpdateProvider changes a saved model (ErrNotFound if there is none),
+// leaving the default as it was.
+func (s *Store) UpdateProvider(ctx context.Context, userID int64, id string, conf ProviderConf, key *string) (ModelSettings, error) {
+	return s.saveProvider(ctx, userID, id, conf, key, true, false)
+}
+
+func (s *Store) saveProvider(ctx context.Context, userID int64, id string, conf ProviderConf, key *string, mustExist, makeDefault bool) (ModelSettings, error) {
+	id = strings.TrimSpace(id)
+	if !modelIDRe.MatchString(id) || id == "active" {
 		return ModelSettings{}, errors.New("invalid provider")
 	}
+	if conf.Preset == "" {
+		conf.Preset = id
+	}
+	active, confs, keys, err := s.loadModel(ctx, userID)
+	if err != nil {
+		return ModelSettings{}, err
+	}
+	old, ok := confs[id]
+	switch {
+	case !ok && mustExist:
+		return ModelSettings{}, ErrNotFound
+	case !ok && len(confs) >= MaxModels:
+		return ModelSettings{}, ErrTooManyModels
+	case ok:
+		conf.Added = old.Added
+	default:
+		conf.Added = time.Now().UTC().Format(time.RFC3339Nano)
+	}
+	// A saved key goes only where it was saved for: sent to another address,
+	// it would reach whoever runs that one.
+	if ok && key == nil && keys[id] != "" &&
+		(old.Kind != conf.Kind || strings.TrimSpace(old.BaseURL) != strings.TrimSpace(conf.BaseURL)) {
+		return ModelSettings{}, ErrKeyAgain
+	}
+	confs[id] = conf
+	if key != nil {
+		if k := strings.TrimSpace(*key); k == "" {
+			delete(keys, id)
+		} else {
+			keys[id] = k
+		}
+	}
+	if _, ok := confs[active]; makeDefault || !ok {
+		active = id
+	}
+	if err := s.writeModel(ctx, userID, active, confs, keys); err != nil {
+		return ModelSettings{}, err
+	}
+	ms, err := s.GetModelSettings(ctx, userID)
+	ms.Saved = id
+	return ms, err
+}
+
+// UseProvider makes the saved model id the default.
+func (s *Store) UseProvider(ctx context.Context, userID int64, id string) (ModelSettings, error) {
 	_, confs, keys, err := s.loadModel(ctx, userID)
 	if err != nil {
 		return ModelSettings{}, err
 	}
-	// A saved key goes only where it was saved for: sent to another address,
-	// it would reach whoever runs that one.
-	if old, ok := confs[preset]; ok && key == nil && keys[preset] != "" &&
-		(old.Kind != conf.Kind || strings.TrimSpace(old.BaseURL) != strings.TrimSpace(conf.BaseURL)) {
-		return ModelSettings{}, ErrKeyAgain
+	if _, ok := confs[id]; !ok {
+		return ModelSettings{}, ErrNotFound
 	}
-	confs[preset] = conf
-	if key != nil {
-		if k := strings.TrimSpace(*key); k == "" {
-			delete(keys, preset)
-		} else {
-			keys[preset] = k
+	if err := s.writeModel(ctx, userID, id, confs, keys); err != nil {
+		return ModelSettings{}, err
+	}
+	return s.GetModelSettings(ctx, userID)
+}
+
+// DeleteProvider removes the saved model id and its key. If it was the
+// default, the first saved of those left is, or none.
+func (s *Store) DeleteProvider(ctx context.Context, userID int64, id string) (ModelSettings, error) {
+	active, confs, keys, err := s.loadModel(ctx, userID)
+	if err != nil {
+		return ModelSettings{}, err
+	}
+	if _, ok := confs[id]; !ok {
+		return ModelSettings{}, ErrNotFound
+	}
+	delete(confs, id)
+	delete(keys, id)
+	if active == id {
+		active = ""
+		ids := slices.Collect(maps.Keys(confs))
+		slices.SortFunc(ids, func(a, b string) int {
+			return cmp.Or(cmp.Compare(confs[a].Added, confs[b].Added), cmp.Compare(a, b))
+		})
+		if len(ids) > 0 {
+			active = ids[0]
 		}
 	}
-	pj, _ := json.Marshal(confs)
-	kj, _ := json.Marshal(keys)
-	_, err = s.db.ExecContext(ctx, `INSERT INTO model_settings (user_id, active, providers, sealed_keys) VALUES (?, ?, ?, ?)
-		ON CONFLICT (user_id) DO UPDATE SET active = excluded.active, providers = excluded.providers, sealed_keys = excluded.sealed_keys`,
-		userID, preset, string(pj), s.sealer.seal(kj, userID))
-	if err != nil {
+	if err := s.writeModel(ctx, userID, active, confs, keys); err != nil {
 		return ModelSettings{}, err
 	}
 	return s.GetModelSettings(ctx, userID)

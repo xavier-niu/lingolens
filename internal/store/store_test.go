@@ -746,3 +746,113 @@ func TestServerSettings(t *testing.T) {
 		t.Fatalf("after TurnstileOff: %+v", v)
 	}
 }
+
+// A user saves several models, each with its own key, and puts one in use.
+func TestSavedModels(t *testing.T) {
+	s := newTestStore(t)
+	a := mustUser(t, s, "a@example.com", false)
+	b := mustUser(t, s, "b@example.com", false)
+	or := "https://openrouter.ai/api/v1"
+	k1, k2 := "sk-free", "sk-paid"
+	free, paid := NewModelID(), NewModelID()
+	if free == paid || !modelIDRe.MatchString(free) {
+		t.Fatalf("ids %q %q", free, paid)
+	}
+	if _, err := s.SaveProvider(ctx, a.ID, free, ProviderConf{Preset: "openrouter", Kind: "openai", BaseURL: or, Model: "x:free"}, &k1); err != nil {
+		t.Fatal(err)
+	}
+	// Another one saved leaves the default as it was.
+	ms, err := s.AddProvider(ctx, a.ID, paid, ProviderConf{Preset: "openrouter", Name: "Paid", Kind: "openai", BaseURL: or, Model: "x"}, &k2)
+	if err != nil || ms.Active != free || ms.Saved != paid || len(ms.Providers) != 2 || !ms.HasKey[free] || !ms.HasKey[paid] {
+		t.Fatalf("saved: %+v %v", ms, err)
+	}
+	if ms.Providers[paid].Name != "Paid" || ms.Providers[paid].Preset != "openrouter" || ms.Providers[free].Added > ms.Providers[paid].Added {
+		t.Fatalf("confs: %+v", ms.Providers)
+	}
+
+	if conf, key, err := s.Provider(ctx, a.ID, paid); err != nil || conf.Model != "x" || key != k2 {
+		t.Fatalf("by id: %+v %q %v", conf, key, err)
+	}
+	if _, _, err := s.Provider(ctx, b.ID, paid); !errors.Is(err, ErrNotFound) {
+		t.Errorf("b read a's model: %v", err)
+	}
+	if ms, _ := s.UseProvider(ctx, a.ID, paid); ms.Active != paid {
+		t.Fatalf("default: %+v", ms)
+	}
+	if _, err := s.UseProvider(ctx, a.ID, free); err != nil {
+		t.Fatal(err)
+	}
+	if id, conf, key, _ := s.ActiveProvider(ctx, a.ID); id != free || conf.Model != "x:free" || key != k1 {
+		t.Fatalf("in use: %s %+v %q", id, conf, key)
+	}
+	// Editing keeps when it was added, its key, and the default.
+	added := ms.Providers[free].Added
+	ms, _ = s.UpdateProvider(ctx, a.ID, free, ProviderConf{Preset: "openrouter", Kind: "openai", BaseURL: or, Model: "y:free"}, nil)
+	if ms.Providers[free].Added != added || !ms.HasKey[free] || ms.Providers[free].Model != "y:free" || ms.Active != free {
+		t.Fatalf("edited: %+v", ms)
+	}
+	if ms, _ := s.UpdateProvider(ctx, a.ID, paid, ProviderConf{Preset: "openrouter", Kind: "openai", BaseURL: or, Model: "x2"}, nil); ms.Active != free || ms.Saved != paid {
+		t.Errorf("editing another changed the default: %+v", ms)
+	}
+	if _, err := s.UpdateProvider(ctx, a.ID, "m-nothere00", ProviderConf{Kind: "openai"}, nil); !errors.Is(err, ErrNotFound) {
+		t.Errorf("update of none: %v", err)
+	}
+	// Someone else's: none of theirs.
+	for _, err := range []error{
+		func() error { _, err := s.UseProvider(ctx, b.ID, free); return err }(),
+		func() error { _, err := s.DeleteProvider(ctx, b.ID, free); return err }(),
+		func() error {
+			_, err := s.UpdateProvider(ctx, b.ID, free, ProviderConf{Kind: "openai"}, nil)
+			return err
+		}(),
+	} {
+		if !errors.Is(err, ErrNotFound) {
+			t.Errorf("b reached a's model: %v", err)
+		}
+	}
+	if _, err := s.SaveProvider(ctx, a.ID, "Bad ID!", ProviderConf{Kind: "openai"}, nil); err == nil {
+		t.Error("bad id saved")
+	}
+
+	// Deleting the one in use puts the first left in use, and its key goes.
+	ms, err = s.DeleteProvider(ctx, a.ID, free)
+	if err != nil || ms.Active != paid || len(ms.Providers) != 1 || ms.HasKey[free] {
+		t.Fatalf("deleted: %+v %v", ms, err)
+	}
+	ms, _ = s.DeleteProvider(ctx, a.ID, paid)
+	if ms.Active != "" || len(ms.Providers) != 0 {
+		t.Fatalf("all deleted: %+v", ms)
+	}
+	if _, _, _, err := s.ActiveProvider(ctx, a.ID); !errors.Is(err, ErrNotFound) {
+		t.Errorf("none in use: %v", err)
+	}
+
+	for i := range MaxModels {
+		if _, err := s.SaveProvider(ctx, a.ID, NewModelID(), ProviderConf{Preset: "custom", Kind: "openai", Model: fmt.Sprint(i)}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.SaveProvider(ctx, a.ID, NewModelID(), ProviderConf{Kind: "openai"}, nil); !errors.Is(err, ErrTooManyModels) {
+		t.Errorf("past the limit: %v", err)
+	}
+}
+
+// Models saved when there was one per preset read as saved models, by their
+// preset's name.
+func TestSavedModelsFromBefore(t *testing.T) {
+	s := newTestStore(t)
+	a := mustUser(t, s, "a@example.com", false)
+	if _, err := s.db.ExecContext(ctx, `INSERT INTO model_settings (user_id, active, providers, sealed_keys) VALUES (?, 'deepseek', ?, ?)`,
+		a.ID, `{"deepseek":{"kind":"openai","base_url":"https://api.deepseek.com/v1","model":"deepseek-chat"},"openrouter":{"kind":"openai","base_url":"https://openrouter.ai/api/v1","model":"m"}}`,
+		s.sealer.seal([]byte(`{"deepseek":"sk-old"}`), a.ID)); err != nil {
+		t.Fatal(err)
+	}
+	id, conf, key, err := s.ActiveProvider(ctx, a.ID)
+	if err != nil || id != "deepseek" || conf.Preset != "deepseek" || conf.Model != "deepseek-chat" || key != "sk-old" {
+		t.Fatalf("in use: %s %+v %q %v", id, conf, key, err)
+	}
+	ms, _ := s.GetModelSettings(ctx, a.ID)
+	if ms.Providers["openrouter"].Preset != "openrouter" || !ms.HasKey["deepseek"] {
+		t.Fatalf("settings: %+v", ms)
+	}
+}

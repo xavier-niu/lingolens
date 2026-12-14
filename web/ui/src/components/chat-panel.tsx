@@ -1,13 +1,14 @@
 import * as React from "react"
-import { ArrowDown, ArrowRight, ArrowUp, Check, ChevronLeft, Copy, History, Square, Trash2, X } from "lucide-react"
+import { ArrowDown, ArrowRight, ArrowUp, Check, ChevronDown, ChevronLeft, Copy, Cpu, History, Square, Trash2, X } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { getLang } from "@/lib/i18n.js"
 import { renderMarkdown } from "@/lib/markdown"
-import { useApp, get, reduceMotion, type HistoryItem } from "@/app/store"
+import { useApp, get, bumpChat, reduceMotion, type HistoryItem } from "@/app/store"
+import { modelName, savedModels } from "@/lib/presets"
 import { useT } from "@/app/hooks"
 import {
   chats, chatUI, closeChat, deleteChat, historyItems, openConversation, resumeChat, sendChat, setHistScope, stopChat,
-  toggleSidebarHistory, type Turn,
+  toggleSidebarHistory, type Chat, type Turn,
 } from "@/app/chat"
 import { answerView } from "@/app/answer-view"
 import { SparkIcon } from "@/components/icons"
@@ -155,6 +156,39 @@ function HistoryList({ hidden }: { hidden: boolean }) {
 }
 
 // ------------------------------------------------------------------ conversation
+
+// Which saved model answers this conversation: the default, unless chosen
+// here. Shown when there is more than one to choose.
+function ModelPicker({ chat }: { chat: Chat }) {
+  const t = useT()
+  const model = useApp((s) => s.model)
+  const allowFake = useApp((s) => s.config.allow_fake)
+  const list = savedModels(model?.providers).filter(([, m]) => m.kind !== "fake" || allowFake)
+  const active = model?.active || ""
+  if (list.length < 2) return null
+  const value = chat.model && model?.providers?.[chat.model] ? chat.model : active
+  return (
+    <label className="chat-model relative flex min-w-0 items-center gap-1 rounded-full px-2 text-[12px] text-muted-foreground transition-colors focus-within:ring-3 focus-within:ring-ring/35 hover:bg-accent hover:text-foreground">
+      <span className="sr-only">{t("chat.model")}</span>
+      <Cpu className="size-3.5 shrink-0" aria-hidden />
+      <select
+        id="chat-model"
+        value={value}
+        disabled={!!chat.ctl}
+        onChange={(e) => {
+          chat.model = e.target.value === active ? "" : e.target.value
+          bumpChat()
+        }}
+        className="h-6 max-w-[220px] min-w-0 cursor-pointer appearance-none truncate border-0 bg-transparent pr-4 outline-none [field-sizing:content]"
+      >
+        {list.map(([id, m]) => (
+          <option key={id} value={id}>{id === active ? t("chat.modelDefault", { name: modelName(m, id) }) : modelName(m, id)}</option>
+        ))}
+      </select>
+      <ChevronDown className="pointer-events-none absolute right-2 size-3" aria-hidden />
+    </label>
+  )
+}
 
 function Conversation({ hidden }: { hidden: boolean }) {
   const t = useT()
@@ -357,7 +391,10 @@ function Conversation({ hidden }: { hidden: boolean }) {
             {busy ? <Square className="size-3.5 fill-current" /> : <ArrowUp className="size-[18px]" strokeWidth={2.2} />}
           </button>
         </form>
-        <p className="chat-note mt-1.5 mb-0 text-center text-[11.5px] text-muted-foreground pointer-coarse:hidden">{t("chat.note")}</p>
+        <div className="chat-foot mt-1.5 flex min-h-6 items-center gap-3">
+          <ModelPicker chat={chat} />
+          <p className="chat-note m-0 ml-auto shrink-0 text-right text-[11.5px] whitespace-nowrap text-muted-foreground pointer-coarse:hidden">{t("chat.note")}</p>
+        </div>
       </div>
     </>
   )

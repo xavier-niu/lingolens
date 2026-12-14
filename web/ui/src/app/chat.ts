@@ -39,6 +39,7 @@ export interface Chat {
   live: Turn | null // the turn being answered
   resume: { id: string; questions: number } | null // asked about before
   draws: number // times drawn afresh in the sidebar
+  model?: string // the saved model answering it, chosen here; none: the default
 }
 
 const MAX_SAVED_MESSAGES = 120 // as the server allows
@@ -346,6 +347,7 @@ export async function sendChat(question: string) {
   try {
     const events = await postStream("/api/chat", {
       chat: chat.id, // through OpenRouter, keeps the conversation on one provider (its cache)
+      model: chat.model || "",
       book: chat.bookId, level: getLevel(), passage: chat.passage, selection: chat.selection,
       messages: chat.messages.slice(-MAX_SENT_MESSAGES),
     }, ctl.signal)

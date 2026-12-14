@@ -97,6 +97,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /api/me/prefs", s.requireUser(s.handlePrefs))
 	mux.HandleFunc("PUT /api/me/password", s.requireUser(s.handleChangePassword))
 	mux.HandleFunc("PUT /api/me/model", s.requireUser(s.handleSaveModel))
+	mux.HandleFunc("POST /api/me/models", s.requireUser(s.handleAddModel))
+	mux.HandleFunc("PUT /api/me/models/{id}", s.requireUser(s.handleEditModel))
+	mux.HandleFunc("DELETE /api/me/models/{id}", s.requireUser(s.handleDeleteModel))
+	mux.HandleFunc("PUT /api/me/models/active", s.requireUser(s.handleUseModel))
 	mux.HandleFunc("GET /api/admin/users", s.requireAdmin(s.handleListUsers))
 	mux.HandleFunc("POST /api/admin/users", s.requireAdmin(s.handleCreateUser))
 	mux.HandleFunc("PUT /api/admin/users/{id}/password", s.requireAdmin(s.handleResetPassword))
@@ -288,7 +292,8 @@ func (s *Server) handleLookup(w http.ResponseWriter, r *http.Request) {
 }
 
 type chatRequest struct {
-	Chat      string             `json:"chat"` // the conversation's id, as saved (chats.go)
+	Chat      string             `json:"chat"`  // the conversation's id, as saved (chats.go)
+	Model     string             `json:"model"` // a saved model's ID; empty: the default
 	Book      string             `json:"book"`
 	Level     string             `json:"level"`
 	Passage   string             `json:"passage"`
@@ -305,7 +310,7 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, msg)
 		return
 	}
-	client, cfg, err := s.providerClient(r)
+	client, cfg, err := s.providerClientFor(r, req.Model)
 	if err != nil {
 		writeProviderError(w, err)
 		return

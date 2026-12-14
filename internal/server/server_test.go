@@ -1318,3 +1318,133 @@ func TestModelErrorsLogged(t *testing.T) {
 		}
 	}
 }
+
+// Saved models: added, edited, switched and deleted, each with its own key,
+// which never comes back; only their owner reaches them.
+func TestSavedModelsAPI(t *testing.T) {
+	e := newEnv(t)
+	a := e.signIn(t, "a@example.com", false) // with the fake model saved
+	b := e.signIn(t, "b@example.com", false)
+	type settings struct {
+		Active    string
+		Saved     string
+		Providers map[string]map[string]any
+		HasKey    map[string]bool `json:"has_key"`
+	}
+	or := "https://openrouter.ai/api/v1"
+	add := func(body map[string]any) (settings, *http.Response) {
+		resp := e.do(t, a, "POST", "/api/me/models", body)
+		if resp.StatusCode != 200 {
+			return settings{}, resp
+		}
+		return decodeJSON[settings](t, resp), resp
+	}
+	first, _ := add(map[string]any{"preset": "openrouter", "kind": "openai", "base_url": or, "model": "x:free", "api_key": "sk-free-key",
+		"routing": map[string]any{"order": []string{"google-vertex"}, "ignore": []string{"meta"}}})
+	free := first.Saved
+	ms, _ := add(map[string]any{"preset": "openrouter", "name": "  Paid   one ", "kind": "openai", "base_url": or, "model": "x", "api_key": "sk-paid-key"})
+	paid := ms.Saved
+	// Saving another leaves the default (the fake model) as it was.
+	if free == "" || paid == "" || free == paid || ms.Active != "fake" || len(ms.Providers) != 3 || !ms.HasKey[free] || !ms.HasKey[paid] {
+		t.Fatalf("added: %+v", ms)
+	}
+	if ms.Providers[paid]["name"] != "Paid one" || ms.Providers[free]["preset"] != "openrouter" || ms.Providers[free]["routing"] == nil {
+		t.Fatalf("confs: %+v", ms.Providers)
+	}
+
+	use := func(c *http.Client, id string) int {
+		return status(t, e.do(t, c, "PUT", "/api/me/models/active", map[string]string{"id": id}))
+	}
+	if got := use(a, free); got != 200 {
+		t.Fatalf("use: %d", got)
+	}
+	me := decodeJSON[struct{ Model settings }](t, e.do(t, a, "GET", "/api/me", nil))
+	if me.Model.Active != free {
+		t.Fatalf("in use: %q", me.Model.Active)
+	}
+	resp := e.do(t, a, "PUT", "/api/me/models/"+paid, map[string]any{"preset": "openrouter", "kind": "openai", "base_url": or, "model": "x-2"})
+	ms = decodeJSON[settings](t, resp)
+	if ms.Active != free || ms.Providers[paid]["model"] != "x-2" || !ms.HasKey[paid] {
+		t.Fatalf("edited: %+v", ms)
+	}
+	if got := status(t, e.do(t, a, "PUT", "/api/me/models/"+paid, map[string]any{"preset": "openrouter", "kind": "openai", "base_url": "https://elsewhere.example/v1", "model": "x"})); got != 400 {
+		t.Errorf("key sent to a new address: %d", got)
+	}
+	if _, r := add(map[string]any{"preset": "openrouter", "name": strings.Repeat("n", 61), "kind": "openai", "model": "x"}); r.StatusCode != 400 {
+		t.Errorf("long name: %d", r.StatusCode)
+	}
+	if _, r := add(map[string]any{"preset": "../etc", "kind": "openai", "model": "x"}); r.StatusCode != 400 {
+		t.Errorf("bad preset: %d", r.StatusCode)
+	}
+
+	// Another account reaches none of them.
+	if got := use(b, free); got != 404 {
+		t.Errorf("b used a's model: %d", got)
+	}
+	if got := status(t, e.do(t, b, "DELETE", "/api/me/models/"+free, nil)); got != 404 {
+		t.Errorf("b deleted a's model: %d", got)
+	}
+	if got := status(t, e.do(t, b, "PUT", "/api/me/models/"+free, map[string]any{"preset": "openrouter", "kind": "openai", "model": "x"})); got != 404 {
+		t.Errorf("b edited a's model: %d", got)
+	}
+
+	// Deleting the default makes the first saved the default (the fake
+	// model, saved at sign-in).
+	use(a, paid)
+	ms = decodeJSON[settings](t, e.do(t, a, "DELETE", "/api/me/models/"+paid, nil))
+	if ms.Active != "fake" || len(ms.Providers) != 2 {
+		t.Fatalf("deleted: %+v", ms)
+	}
+	raw, _ := io.ReadAll(e.do(t, a, "GET", "/api/me", nil).Body)
+	if strings.Contains(string(raw), "sk-free-key") || strings.Contains(string(raw), "sk-paid-key") {
+		t.Fatalf("a key came back: %s", raw)
+	}
+	// The way from before still saves the preset's own model.
+	ms = decodeJSON[settings](t, e.do(t, a, "PUT", "/api/me/model", map[string]any{"preset": "deepseek", "kind": "openai", "base_url": "https://api.deepseek.com/v1", "model": "deepseek-chat"}))
+	if ms.Active != "deepseek" || ms.Providers["deepseek"]["preset"] != "deepseek" || len(ms.Providers) != 3 {
+		t.Fatalf("by preset: %+v", ms)
+	}
+}
+
+// Ask AI answers with the saved model it's given, or the default; never with
+// another account's.
+func TestChatWithChosenModel(t *testing.T) {
+	var mu sync.Mutex
+	var asked []string
+	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct{ Model string }
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		mu.Lock()
+		asked = append(asked, body.Model)
+		mu.Unlock()
+		w.Header().Set("Content-Type", "text/event-stream")
+		io.WriteString(w, "data: {\"choices\":[{\"delta\":{\"content\":\"Hi\"}}]}\n\ndata: [DONE]\n\n")
+	}))
+	defer model.Close()
+	e := newEnv(t, func(s *Server) { s.http = &http.Client{} })
+	a := e.signIn(t, "a@example.com", false) // the fake model is the default
+	b := e.signIn(t, "b@example.com", false)
+	other := decodeJSON[struct{ Saved string }](t, e.do(t, a, "POST", "/api/me/models", map[string]any{
+		"preset": "custom", "kind": "openai", "base_url": model.URL + "/v1", "model": "chosen-model",
+	})).Saved
+	chat := func(c *http.Client, id string) []map[string]any {
+		return readEvents(t, e.do(t, c, "POST", "/api/chat", map[string]any{
+			"model": id, "passage": "By and large.", "selection": "By and large",
+			"messages": []map[string]string{{"role": "user", "content": "?"}},
+		}))
+	}
+	chat(a, "")
+	chat(a, other)
+	mu.Lock()
+	got := strings.Join(asked, ",")
+	mu.Unlock()
+	if got != "chosen-model" {
+		t.Fatalf("models asked: %q (the default is the fake one)", got)
+	}
+	if got := status(t, e.do(t, b, "POST", "/api/chat", map[string]any{
+		"model": other, "passage": "By and large.", "selection": "By and large",
+		"messages": []map[string]string{{"role": "user", "content": "?"}},
+	})); got != 404 {
+		t.Errorf("b chatted with a's model: %d", got)
+	}
+}
