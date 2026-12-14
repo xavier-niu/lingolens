@@ -4,7 +4,7 @@
 // { label, run }; `icon` is "update", "spark" (Ask AI) or "error" (something
 // failed, such as glosses). It stays while the pointer is on it.
 import { toast } from "sonner"
-import { AlertCircle, RefreshCw, X } from "lucide-react"
+import { AlertCircle, CircleCheck, RefreshCw, X } from "lucide-react"
 import { SparkIcon } from "@/components/icons"
 import { t } from "@/lib/i18n.js"
 
@@ -34,6 +34,8 @@ export function showToast(text: string, { action = null as null | { label: strin
     >
       {icon === "spark"
         ? <SparkIcon className="toast-icon spark size-[15px] fill-current opacity-85" />
+        : icon === "done"
+        ? <CircleCheck className="toast-icon size-[15px] shrink-0 opacity-85" strokeWidth={2.2} data-icon="done" aria-hidden />
         : icon === "error"
         ? <AlertCircle className="toast-icon size-[15px] shrink-0 opacity-85" strokeWidth={2.2} data-icon="error" aria-hidden />
         : <RefreshCw className="toast-icon size-[15px] shrink-0 opacity-85" strokeWidth={2.2} data-icon="update" aria-hidden />}

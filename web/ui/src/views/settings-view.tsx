@@ -1,5 +1,5 @@
 import * as React from "react"
-import { BookOpenText, Bot, Check, ChevronLeft, Copy, Download, Eye, EyeOff, KeyRound, Lock, LogOut, MousePointerClick, Plus, Server, Smartphone, Sparkles, UserRound, Users } from "lucide-react"
+import { BookOpenText, Bot, Check, ChevronLeft, Copy, Download, Eye, EyeOff, KeyRound, Lock, LogOut, MousePointerClick, Pencil, Plus, Server, Smartphone, Sparkles, Trash2, UserRound, Users } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { api } from "@/lib/api.js"
 import { PRESETS, presetLabel, modelName, savedModels, type SavedModel } from "@/lib/presets"
@@ -14,6 +14,7 @@ import {
   useSettings, createToken, revokeToken, loadMembers, setMemberStatus, generatePassword, copyText,
 } from "@/app/settings"
 import { confirmDialog, promptDialog } from "@/components/confirm"
+import { showToast } from "@/app/notice"
 import { FontChoice, GlossChoice, SizeChoice, ThemeChoice, WidthChoice } from "@/components/reading-options"
 import { Segmented } from "@/components/segmented"
 import { LogoMark } from "@/components/icons"
@@ -264,12 +265,16 @@ function KnownWords({ className }: { className: string }) {
 // keeps it and only says whether one is set. Typing a new key replaces it;
 // "Remove key" deletes it.
 const NEW = "" // editing a model not saved yet
+const MAX_MODELS = 20 // as the server allows
 
+// The saved models, as in Paylist: a list with the default marked, and a form
+// that opens to add one or edit one, and closes once it is saved.
 function ModelSection({ shown }: { shown: boolean }) {
   const t = useT()
   const model = useApp((s) => s.model)
   const allowFake = useApp((s) => s.config.allow_fake)
-  const [editing, setEditing] = React.useState(NEW)
+  // The model in the form: an id, NEW, or null with the form closed.
+  const [editing, setEditing] = React.useState<string | null>(null)
   const [preset, setPreset] = React.useState("deepseek")
   const [label, setLabel] = React.useState("")
   const [base, setBase] = React.useState("")
@@ -281,7 +286,7 @@ function ModelSection({ shown }: { shown: boolean }) {
   const [key, setKey] = React.useState("")
   const [showKey, setShowKey] = React.useState(false)
   const [msg, setMsg] = React.useState("")
-  const [busy, setBusy] = React.useState(false)
+  const [busy, setBusy] = React.useState("") // what is being saved: "form", or a model's id
 
   // A preset in the form: the edited model's own values if it is saved with
   // this preset, else the preset's.
@@ -309,39 +314,28 @@ function ModelSection({ shown }: { shown: boolean }) {
     setMsg("")
   }, [loadPreset])
 
-  // Opening Settings shows the default model.
-  React.useEffect(() => {
-    if (shown) edit(get().model?.active || NEW)
-  }, [shown, edit])
-
   const list = savedModels(model?.providers).filter(([, m]) => m.kind !== "fake" || allowFake)
+  const none = list.length === 0
+  // Opening Settings shows the list; with no model saved yet, the form for one.
+  React.useEffect(() => {
+    if (!shown) return
+    if (none) edit(NEW)
+    else setEditing(null)
+  }, [shown, none, edit])
+
   const active = model?.active || ""
   const p = PRESETS[preset]
-  const hasKey = editing !== NEW && !!model?.has_key?.[editing]
+  const hasKey = !!editing && !!model?.has_key?.[editing]
   // A saved key is only sent to the address it was saved for: with a new base
   // URL, it has to be entered again (the server refuses otherwise).
-  const savedBase = editing !== NEW ? model?.providers?.[editing]?.base_url ?? "" : ""
+  const savedBase = editing ? model?.providers?.[editing]?.base_url ?? "" : ""
   const keyAgain = hasKey && base.trim() !== savedBase.trim()
   const fake = p.kind === "fake"
   const openRouter = p.kind === "openai" && base.includes("openrouter.ai")
   const defaultName = modelName({ preset, model: fake ? "" : name.trim() })
+  const title = (id: string) => modelName(model?.providers?.[id], id)
 
-  const run = async (work: () => Promise<any>, done: string, then?: (ms: any) => void) => {
-    setBusy(true)
-    try {
-      const ms = await work()
-      set({ model: ms })
-      then?.(ms)
-      hideBanner()
-      setMsg(done)
-    } catch (err: any) {
-      setMsg(err.message)
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  const save = (removeKey = false) => {
+  const save = async (removeKey = false) => {
     if (keyAgain && !removeKey && !key.trim()) {
       setMsg(t("settings.keyAgain"))
       document.getElementById("s-key")?.focus()
@@ -352,73 +346,106 @@ function ModelSection({ shown }: { shown: boolean }) {
     if (openRouter) body.routing = { sort, order: slugs(order), ignore: slugs(ignore) }
     if (removeKey) body.api_key = ""
     else if (key.trim()) body.api_key = key.trim() // left empty: keep the saved key
-    run(
-      () => editing === NEW ? api("POST", "/api/me/models", body) : api("PUT", `/api/me/models/${encodeURIComponent(editing)}`, body),
-      t(removeKey ? "settings.keyRemoved" : "settings.saved"),
-      (ms) => edit(ms.saved || ms.active),
-    )
+    setBusy("form")
+    try {
+      const ms = editing ? await api("PUT", `/api/me/models/${encodeURIComponent(editing)}`, body) : await api("POST", "/api/me/models", body)
+      set({ model: ms })
+      hideBanner()
+      if (removeKey) {
+        setKey("")
+        setMsg(t("settings.keyRemoved"))
+      } else {
+        showToast(t("settings.savedModel", { name: label.trim() || defaultName }), { icon: "done" })
+        setEditing(null)
+      }
+    } catch (err: any) {
+      setMsg(err.message)
+    } finally {
+      setBusy("")
+    }
+  }
+
+  // Making one the default, or deleting one: said in a toast, the form may be closed.
+  const change = async (id: string, work: () => Promise<any>, done: string) => {
+    setBusy(id)
+    try {
+      const ms = await work()
+      set({ model: ms })
+      hideBanner()
+      showToast(done, { icon: "done" })
+      return ms
+    } catch (err: any) {
+      showToast(err.message, { icon: "error" })
+    } finally {
+      setBusy("")
+    }
   }
 
   const makeDefault = (id: string) =>
-    run(() => api("PUT", "/api/me/models/active", { id }), t("settings.nowDefault", { name: modelName(model?.providers?.[id], id) }))
+    change(id, () => api("PUT", "/api/me/models/active", { id }), t("settings.nowDefault", { name: title(id) }))
 
   const remove = async (id: string) => {
-    const title = modelName(model?.providers?.[id], id)
-    if (!(await confirmDialog(t("settings.confirmDelete", { name: title }), { body: t("settings.deleteBody"), confirm: t("settings.delete"), destructive: true }))) return
-    run(() => api("DELETE", `/api/me/models/${encodeURIComponent(id)}`), t("settings.deleted", { name: title }), (ms) => {
-      if (editing === id) edit(ms.active || NEW)
-    })
+    const name = title(id)
+    const body = id === active && list.length > 1 ? t("settings.deleteDefaultBody") : t("settings.deleteBody")
+    if (!(await confirmDialog(t("settings.confirmDelete", { name }), { body, confirm: t("settings.delete"), destructive: true }))) return
+    const ms = await change(id, () => api("DELETE", `/api/me/models/${encodeURIComponent(id)}`), t("settings.deleted", { name }))
+    if (ms && editing === id) setEditing(null)
   }
 
+  const form = editing !== null
   return (
     <Section id="set-model-h" title={t("settings.title")} note={t("settings.privacy")}>
-      {list.length > 0 && (
+      {!none && (
         <Block className="py-2">
           <ul id="model-list" className="member-list m-0 list-none divide-y p-0">
             {list.map(([id, m]) => {
               const isDefault = id === active
+              const service = PRESETS[m.preset || id] ? presetLabel(PRESETS[m.preset || id]) : m.preset
               return (
-                <li key={id} data-id={id} className="model-row flex flex-wrap items-center gap-x-3 gap-y-1 py-3" aria-current={editing === id ? "true" : undefined}>
-                  <button
-                    type="button" data-edit={id}
-                    className="member-who min-w-0 flex-1 rounded-lg text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/35"
-                    onClick={() => edit(id)}
-                  >
-                    <span className="model-name flex items-center gap-2 text-sm font-medium">
-                      <span className="truncate">{modelName(m, id)}</span>
-                      {isDefault && <span className="model-default shrink-0 rounded-full bg-brand-soft px-2 py-px text-[11.5px] font-medium text-brand">{t("settings.default")}</span>}
+                <li
+                  key={id} data-id={id} aria-current={editing === id ? "true" : undefined}
+                  className="model-row -mx-2 flex min-h-14 items-center gap-2 rounded-lg px-2 py-2 aria-current:bg-accent"
+                >
+                  <span className="grid min-w-0 flex-1">
+                    <span className="model-name truncate text-sm font-medium">{modelName(m, id)}</span>
+                    <span className="model-sub truncate text-[12.5px] text-muted-foreground">
+                      {[service, m.kind === "fake" ? "" : m.model, model?.has_key?.[id] ? t("settings.keySavedShort") : ""].filter(Boolean).join(" · ")}
                     </span>
-                    <span className="model-sub block truncate text-[13px] text-muted-foreground">
-                      {[PRESETS[m.preset || id] ? presetLabel(PRESETS[m.preset || id]) : m.preset, m.kind === "fake" ? "" : m.model].filter(Boolean).join(" · ")}
-                    </span>
-                  </button>
-                  <span className="member-actions flex gap-1 max-sm:-ml-2 max-sm:w-full">
-                    {!isDefault && <Button type="button" variant="ghost" size="sm" data-default={id} disabled={busy} onClick={() => makeDefault(id)}>{t("settings.makeDefault")}</Button>}
-                    <Button type="button" variant="ghost" size="sm" data-edit-btn={id} aria-pressed={editing === id} onClick={() => edit(id)}>{t("settings.edit")}</Button>
-                    <Button
-                      type="button" variant="ghost" size="sm" className="text-destructive hover:bg-destructive/10 hover:text-destructive"
-                      data-delete={id} disabled={busy} onClick={() => remove(id)}
-                    >
-                      {t("settings.delete")}
-                    </Button>
                   </span>
+                  {isDefault ? (
+                    <span className="model-default w-28 shrink-0 text-center text-[12.5px] font-medium text-brand">{t("settings.default")}</span>
+                  ) : (
+                    <Button type="button" variant="ghost" size="sm" className="w-28 shrink-0" data-default={id} disabled={!!busy} onClick={() => makeDefault(id)}>
+                      {busy === id ? <Spinner /> : t("settings.makeDefault")}
+                    </Button>
+                  )}
+                  <Button
+                    type="button" variant="ghost" size="icon-sm" className="text-muted-foreground" data-edit-btn={id}
+                    aria-label={t("settings.edit")} title={t("settings.edit")} aria-pressed={editing === id} onClick={() => edit(id)}
+                  >
+                    <Pencil />
+                  </Button>
+                  <Button
+                    type="button" variant="ghost" size="icon-sm" className="text-muted-foreground hover:bg-destructive/10 hover:text-destructive" data-delete={id}
+                    aria-label={t("settings.delete")} title={t("settings.delete")} disabled={!!busy} onClick={() => remove(id)}
+                  >
+                    <Trash2 />
+                  </Button>
                 </li>
               )
             })}
           </ul>
+          {!form && (
+            <Button type="button" id="s-add" variant="outline" size="sm" className="mt-2 mb-1" disabled={list.length >= MAX_MODELS} onClick={() => edit(NEW)}>
+              <Plus />{t("settings.add")}
+            </Button>
+          )}
         </Block>
       )}
+      {form && (
       <Block>
         <form id="settings-form" noValidate className="grid gap-4" onSubmit={(e) => { e.preventDefault(); save() }} onInput={() => setMsg("")}>
-          <div className="flex items-center gap-3">
-            <BlockHead title={editing === NEW ? t("settings.newModel") : t("settings.editModel", { name: modelName(model?.providers?.[editing], editing) })} />
-            <span className="flex-1" />
-            {editing !== NEW && (
-              <Button type="button" id="s-add" variant="outline" size="sm" onClick={() => edit(NEW)}>
-                <Plus />{t("settings.add")}
-              </Button>
-            )}
-          </div>
+          <BlockHead title={editing === NEW ? t("settings.newModel") : t("settings.editModel", { name: title(editing) })} />
           <div className="grid gap-2">
             <Label htmlFor="s-name">{t("settings.name")}</Label>
             <Input
@@ -507,12 +534,18 @@ function ModelSection({ shown }: { shown: boolean }) {
           <div className="row flex items-center gap-3 border-t pt-4">
             <span id="s-status" role="status" className={status}>{msg}</span>
             <span className="flex-1" />
-            <Button type="submit" id="s-save" disabled={busy} aria-busy={busy || undefined} className="min-w-20">
-              {busy && <Spinner />}{t("settings.save")}
+            {!none && (
+              <Button type="button" id="s-cancel" variant="ghost" disabled={busy === "form"} onClick={() => setEditing(null)}>
+                {t("settings.cancel")}
+              </Button>
+            )}
+            <Button type="submit" id="s-save" disabled={busy === "form"} aria-busy={busy === "form" || undefined} className="min-w-20">
+              {busy === "form" && <Spinner />}{t("settings.save")}
             </Button>
           </div>
         </form>
       </Block>
+      )}
     </Section>
   )
 }

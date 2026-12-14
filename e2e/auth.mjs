@@ -77,21 +77,29 @@ check('banner opens Settings', true);
 check('member does not see Members', !(await page.isVisible('#members-section')));
 
 // ---- model settings: the key is saved but never shown again
+const toastSays = (re) => page.waitForFunction((src) => new RegExp(src).test(document.querySelector('#toast-text')?.textContent || ''), re.source);
+const rows = () => page.$$eval('#model-list li', (ls) => ls.map((l) => l.querySelector('.model-name').textContent + (l.querySelector('.model-default') ? ' *' : '')));
+const firstId = () => page.getAttribute('#model-list li', 'data-id');
+check('with no model saved, the form for one is open', await page.isVisible('#settings-form') && (await page.textContent('#settings-form h3')) === 'New Model' && !(await page.isVisible('#s-cancel')));
 await page.selectOption('#s-preset', 'deepseek');
 await page.fill('#s-key', 'sk-e2e-secret-key');
 await page.click('#s-save');
-await page.waitForFunction(() => document.querySelector('#s-status').textContent === 'Saved.');
-check('key field is cleared after saving', (await page.inputValue('#s-key')) === '');
-check('key field says a key is saved', (await page.getAttribute('#s-key', 'placeholder')).startsWith('Saved'));
-check('remove-key action offered', await page.isVisible('#s-key-remove'));
+await toastSays(/^Saved “DeepSeek:deepseek-chat”\.$/);
+check('saving says so in a toast, and closes the form', !(await page.isVisible('#settings-form')));
+check('the model is listed, the default, its key saved', JSON.stringify(await rows()) === JSON.stringify(['DeepSeek:deepseek-chat *'])
+  && (await page.textContent('#model-list .model-sub')) === 'DeepSeek · deepseek-chat · key saved', await page.textContent('#model-list .model-sub'));
 const me = await page.evaluate(() => fetch('/api/me').then((r) => r.text()));
 check('the key never comes back from the server', !me.includes('sk-e2e-secret-key'));
 await page.reload();
 await page.waitForSelector('#settings-view:not([hidden])');
-check('saved provider restored after reload', (await page.inputValue('#s-preset')) === 'deepseek');
+check('Settings opens on the list, the form closed', await page.isVisible('#model-list') && !(await page.isVisible('#settings-form')));
+await page.click(`[data-edit-btn="${await firstId()}"]`);
+check('Edit opens the saved model', (await page.inputValue('#s-preset')) === 'deepseek' && (await page.textContent('#settings-form h3')) === 'Edit DeepSeek:deepseek-chat'
+  && await page.getAttribute('#model-list li', 'aria-current') === 'true');
+check('key field says a key is saved', (await page.inputValue('#s-key')) === '' && (await page.getAttribute('#s-key', 'placeholder')).startsWith('Saved'));
 await page.click('#s-key-remove');
 await page.waitForFunction(() => document.querySelector('#s-status').textContent === 'Key removed.');
-check('key can be removed', !(await page.isVisible('#s-key-remove')));
+check('key can be removed, the form left open', !(await page.isVisible('#s-key-remove')) && await page.isVisible('#settings-form'));
 
 // ---- OpenRouter: which of a model's providers it uses
 check('no provider routing for other providers', !(await page.isVisible('#s-routing')));
@@ -101,42 +109,47 @@ await page.fill('#s-model', 'deepseek/deepseek-chat');
 await page.fill('#s-order', 'deep$infra');
 await page.click('#s-save');
 await page.waitForFunction(() => /slug/.test(document.querySelector('#s-status').textContent));
-check('a provider that isn\'t a slug is refused', true, await page.textContent('#s-status'));
+check('a provider that isn\'t a slug is refused, the form left open', await page.isVisible('#settings-form'), await page.textContent('#s-status'));
 await page.selectOption('#s-sort', 'price');
 await page.fill('#s-order', 'DeepInfra, novita deepinfra');
 await page.fill('#s-ignore', 'flaky');
 await page.click('#s-save');
-await page.waitForFunction(() => document.querySelector('#s-status').textContent === 'Saved.');
+await page.waitForSelector('#settings-form', { state: 'detached' });
 await page.reload();
 await page.waitForSelector('#settings-view:not([hidden])');
+await page.click(`[data-edit-btn="${await firstId()}"]`);
 const routing = await page.evaluate(() => ['#s-preset', '#s-sort', '#s-order', '#s-ignore'].map((s) => document.querySelector(s)?.value).join('|'));
 check('routing saved, tidied, and restored after reload', routing === 'openrouter|price|deepinfra, novita|flaky', routing);
 await page.fill('#s-base', 'https://api.example.com/v1');
 check('…and offered only with OpenRouter\'s address', !(await page.isVisible('#s-routing')));
+await page.click('#s-cancel');
+check('Cancel closes the form', !(await page.isVisible('#settings-form')) && await page.isVisible('#s-add'));
 
 // ---- several saved models: named, one the default, deleted
-const rows = () => page.$$eval('#model-list li', (ls) => ls.map((l) => l.querySelector('.model-name').textContent));
-check('the saved model is listed, the default, by its default name', JSON.stringify(await rows()) === JSON.stringify(['OpenRouter:deepseek/deepseek-chatDefault']), JSON.stringify(await rows()));
-const openrouterId = await page.getAttribute('#model-list li', 'data-id');
+check('the saved model is listed, the default, by its default name', JSON.stringify(await rows()) === JSON.stringify(['OpenRouter:deepseek/deepseek-chat *']), JSON.stringify(await rows()));
+const openrouterId = await firstId();
 await page.click('#s-add');
-check('Add Model starts a new one', (await page.inputValue('#s-name')) === '' && (await page.inputValue('#s-key')) === '');
+check('Add Model opens a new one', (await page.textContent('#settings-form h3')) === 'New Model' && (await page.inputValue('#s-name')) === '' && (await page.inputValue('#s-key')) === '' && !(await page.isVisible('#s-add')));
 await page.selectOption('#s-preset', 'deepseek');
 check('its name defaults to provider:model', (await page.getAttribute('#s-name', 'placeholder')) === 'DeepSeek:deepseek-chat');
 await page.fill('#s-name', 'Daily reading');
 await page.fill('#s-key', 'sk-second-key');
 await page.click('#s-save');
 await page.waitForFunction(() => document.querySelectorAll('#model-list li').length === 2);
-check('the new model is saved; the default stays', JSON.stringify(await rows()) === JSON.stringify(['OpenRouter:deepseek/deepseek-chatDefault', 'Daily reading']), JSON.stringify(await rows()));
-check('…and the form goes on editing it', (await page.inputValue('#s-name')) === 'Daily reading' && (await page.textContent('#settings-form h3')) === 'Edit Daily reading');
+await toastSays(/^Saved “Daily reading”\.$/);
+check('the new model is saved; the default stays', JSON.stringify(await rows()) === JSON.stringify(['OpenRouter:deepseek/deepseek-chat *', 'Daily reading']), JSON.stringify(await rows()));
+check('…and the form closes', !(await page.isVisible('#settings-form')));
 const daily = await page.$eval('#model-list li:nth-child(2)', (l) => l.dataset.id);
 await page.click(`[data-default="${daily}"]`);
-await page.waitForFunction(() => /is now your default/.test(document.querySelector('#s-status').textContent));
-check('Make Default moves the default', JSON.stringify(await rows()) === JSON.stringify(['OpenRouter:deepseek/deepseek-chat', 'Daily readingDefault']), JSON.stringify(await rows()));
+await toastSays(/is now your default/);
+check('Make Default moves the default', JSON.stringify(await rows()) === JSON.stringify(['OpenRouter:deepseek/deepseek-chat', 'Daily reading *']), JSON.stringify(await rows()));
 await page.screenshot({ path: `${OUT}/a-models.png`, fullPage: true });
 await page.click(`[data-delete="${daily}"]`);
+await page.waitForSelector('#confirm-dialog');
+check('deleting the default says which takes over', /next model becomes the default/.test(await page.textContent('#confirm-dialog')));
 check('deleting asks first', await accept(page));
 await page.waitForFunction(() => document.querySelectorAll('#model-list li').length === 1);
-check('deleting the default makes the one left the default', (await rows())[0].endsWith('Default') && (await page.getAttribute('#model-list li', 'data-id')) === openrouterId);
+check('deleting the default makes the one left the default', (await rows())[0].endsWith(' *') && (await firstId()) === openrouterId);
 const after = await page.evaluate(() => fetch('/api/me').then((r) => r.text()));
 check('a deleted model and its key are gone', !after.includes('Daily reading') && !after.includes('sk-second-key'));
 
