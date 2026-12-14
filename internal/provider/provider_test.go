@@ -110,6 +110,32 @@ func TestOpenAIStreamChat(t *testing.T) {
 	}
 }
 
+// An error partway through the stream (as OpenRouter sends one) names the
+// provider behind the model when it's given, and keeps what came before.
+func TestOpenAIStreamError(t *testing.T) {
+	for _, tc := range []struct{ chunk, want string }{
+		{`{"error":{"code":502,"message":"Upstream broke","metadata":{"provider_name":"Google"}},"choices":[{"delta":{"content":""},"finish_reason":"error"}]}`,
+			"Provider error (Google, partway through the answer): Upstream broke"},
+		{`{"error":{"message":"Upstream broke"}}`, "Provider error (partway through the answer): Upstream broke"},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"Hi\"}}]}\n\n")
+			fmt.Fprintf(w, "data: %s\n\n", tc.chunk)
+		}))
+		c, _ := New(Config{Kind: "openai", BaseURL: srv.URL, Model: "m"}, false, srv.Client())
+		var sb strings.Builder
+		err := c.StreamChat(context.Background(), "sys", []Message{{Role: "user", Content: "hi"}}, func(s string) error {
+			sb.WriteString(s)
+			return nil
+		})
+		srv.Close()
+		if err == nil || err.Error() != tc.want || sb.String() != "Hi" {
+			t.Errorf("got %q, %v; want %q", sb.String(), err, tc.want)
+		}
+	}
+}
+
 func TestAnthropicRequestShape(t *testing.T) {
 	var got map[string]any
 	var beta string

@@ -185,6 +185,10 @@ func (c *openAIClient) StreamChat(ctx context.Context, system string, msgs []Mes
 			} `json:"choices"`
 			Error *struct {
 				Message string `json:"message"`
+				// OpenRouter names the provider behind the model that failed.
+				Metadata struct {
+					ProviderName string `json:"provider_name"`
+				} `json:"metadata"`
 			} `json:"error"`
 			Usage *openAIUsage `json:"usage"`
 		}
@@ -195,7 +199,10 @@ func (c *openAIClient) StreamChat(ctx context.Context, system string, msgs []Mes
 			usage = chunk.Usage
 		}
 		if chunk.Error != nil {
-			return errorf(http.StatusBadGateway, "Provider error: %s", chunk.Error.Message)
+			if name := chunk.Error.Metadata.ProviderName; name != "" {
+				return errorf(http.StatusBadGateway, "Provider error (%s, partway through the answer): %s", name, chunk.Error.Message)
+			}
+			return errorf(http.StatusBadGateway, "Provider error (partway through the answer): %s", chunk.Error.Message)
 		}
 		if len(chunk.Choices) > 0 && chunk.Choices[0].Delta.Content != "" {
 			if err := onDelta(chunk.Choices[0].Delta.Content); err != nil {
