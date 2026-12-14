@@ -6,7 +6,6 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
-	"net/netip"
 	"net/url"
 	"regexp"
 	"slices"
@@ -508,19 +507,6 @@ func TestFetchBlocksPrivateAddresses(t *testing.T) {
 	_, err := NewFetcher(false).Article(context.Background(), srv.URL+"/post")
 	if err == nil || !strings.Contains(err.Error(), "private network") {
 		t.Fatalf("loopback fetch: err = %v", err)
-	}
-}
-
-func TestPublicIP(t *testing.T) {
-	for addr, want := range map[string]bool{
-		"93.184.216.34": true, "2606:4700::6810:84e5": true,
-		"127.0.0.1": false, "10.1.2.3": false, "172.16.0.1": false, "192.168.1.1": false,
-		"169.254.169.254": false, "100.64.0.1": false, "0.0.0.0": false, "::1": false,
-		"fe80::1": false, "fd00::1": false, "::ffff:127.0.0.1": false, "224.0.0.1": false,
-	} {
-		if got := PublicIP(netip.MustParseAddr(addr)); got != want {
-			t.Errorf("PublicIP(%s) = %v", addr, got)
-		}
 	}
 }
 

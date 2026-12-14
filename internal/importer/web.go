@@ -10,13 +10,11 @@ import (
 	"net"
 	"net/http"
 	"net/http/cookiejar"
-	"net/netip"
 	"net/url"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 	"unicode/utf8"
 
@@ -24,6 +22,8 @@ import (
 	"golang.org/x/net/html"
 	"golang.org/x/net/html/atom"
 	"golang.org/x/net/html/charset"
+
+	"github.com/xavier-niu/lingolens/internal/netguard"
 )
 
 // Doc is an imported text, ready for the shelf.
@@ -77,23 +77,9 @@ type Fetcher struct {
 }
 
 func NewFetcher(allowPrivate bool) *Fetcher {
-	dialer := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
-	if !allowPrivate {
-		dialer.Control = func(network, address string, _ syscall.RawConn) error {
-			host, _, err := net.SplitHostPort(address)
-			if err != nil {
-				return err
-			}
-			ip, err := netip.ParseAddr(host)
-			if err != nil || !PublicIP(ip) {
-				return errBlockedAddr
-			}
-			return nil
-		}
-	}
 	transport := &http.Transport{
 		Proxy:                 nil, // a proxy would hide the destination from the address check
-		DialContext:           dialer.DialContext,
+		DialContext:           netguard.Dialer(allowPrivate).DialContext,
 		TLSHandshakeTimeout:   10 * time.Second,
 		ResponseHeaderTimeout: 15 * time.Second,
 		MaxIdleConns:          10,
@@ -113,32 +99,6 @@ func NewFetcher(allowPrivate bool) *Fetcher {
 			return nil
 		},
 	}}
-}
-
-var errBlockedAddr = errors.New("address not allowed")
-
-var blockedPrefixes = []netip.Prefix{
-	netip.MustParsePrefix("0.0.0.0/8"),
-	netip.MustParsePrefix("100.64.0.0/10"), // carrier-grade NAT
-	netip.MustParsePrefix("192.0.0.0/24"),
-	netip.MustParsePrefix("198.18.0.0/15"), // benchmarking
-	netip.MustParsePrefix("240.0.0.0/4"),
-	netip.MustParsePrefix("64:ff9b:1::/48"), // local-use NAT64
-}
-
-// PublicIP reports whether ip is an ordinary internet address.
-func PublicIP(ip netip.Addr) bool {
-	ip = ip.Unmap()
-	if !ip.IsValid() || !ip.IsGlobalUnicast() || ip.IsPrivate() || ip.IsLoopback() ||
-		ip.IsLinkLocalUnicast() || ip.IsMulticast() || ip.IsUnspecified() {
-		return false
-	}
-	for _, p := range blockedPrefixes {
-		if p.Contains(ip) {
-			return false
-		}
-	}
-	return true
 }
 
 // NormalizeURL accepts what people paste ("example.com/post") and returns an
@@ -638,7 +598,7 @@ func fetchError(err error) error {
 	if errors.As(err, &ue) {
 		return ue
 	}
-	if errors.Is(err, errBlockedAddr) {
+	if errors.Is(err, netguard.ErrBlocked) {
 		return userErr("That address is on a private network, so it can't be imported.")
 	}
 	var dnsErr *net.DNSError
