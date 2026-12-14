@@ -210,10 +210,22 @@ func errorMessage(body []byte) string {
 	msg := e.Message
 	var inner struct {
 		Message string `json:"message"`
+		// OpenRouter says which provider failed, and what it said
+		// ({"error": {"message": "Provider returned error", "metadata": …}}).
+		Metadata struct {
+			ProviderName string          `json:"provider_name"`
+			Raw          json.RawMessage `json:"raw"`
+		} `json:"metadata"`
 	}
 	var plain string
 	if json.Unmarshal(e.Error, &inner) == nil && inner.Message != "" {
 		msg = inner.Message
+		if name := inner.Metadata.ProviderName; name != "" {
+			msg += " (" + name + ")"
+		}
+		if raw := rawText(inner.Metadata.Raw); raw != "" {
+			msg += ": " + raw
+		}
 	} else if json.Unmarshal(e.Error, &plain) == nil && plain != "" {
 		msg = plain
 	}
@@ -222,6 +234,29 @@ func errorMessage(body []byte) string {
 		msg = string(r[:300]) + "…"
 	}
 	return msg
+}
+
+// rawText is what OpenRouter passes on from a provider: a string, or JSON
+// given as it came (its own error message, if it has one).
+func rawText(raw json.RawMessage) string {
+	if len(raw) == 0 || string(raw) == "null" {
+		return ""
+	}
+	var str string
+	if json.Unmarshal(raw, &str) == nil {
+		if m := errorMessage([]byte(str)); m != "" {
+			return m
+		}
+		return str
+	}
+	if m := errorMessage(raw); m != "" {
+		return m
+	}
+	var buf bytes.Buffer
+	if json.Compact(&buf, raw) == nil {
+		return buf.String()
+	}
+	return ""
 }
 
 func httpError(status int, body []byte) *Error {

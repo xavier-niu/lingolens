@@ -508,6 +508,11 @@ func (s *Server) logModelError(r *http.Request, msg string, cfg provider.Config,
 	if u, err := url.Parse(cfg.BaseURL); err == nil {
 		host = u.Host
 	}
-	args := []any{"user", currentUser(r.Context()).ID, "kind", cfg.Kind, "model", cfg.Model, "host", host, "status", status, "err", errMsg}
+	args := []any{"user", currentUser(r.Context()).ID, "kind", cfg.Kind, "model", cfg.Model, "host", host}
+	if rt := cfg.Routing; rt != nil {
+		// Which providers it was told to try (OpenRouter), to tell why it chose one.
+		args = append(args, "sort", rt.Sort, "order", strings.Join(rt.Order, ","), "ignore", strings.Join(rt.Ignore, ","))
+	}
+	args = append(args, "status", status, "err", errMsg)
 	s.opts.Logger.Warn(msg, append(args, more...)...)
 }

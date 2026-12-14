@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -20,6 +21,7 @@ import (
 	"testing/fstest"
 	"time"
 
+	"github.com/xavier-niu/lingolens/internal/provider"
 	"github.com/xavier-niu/lingolens/internal/store"
 )
 
@@ -1283,7 +1285,9 @@ func TestModelErrorsLogged(t *testing.T) {
 	}))
 	defer model.Close()
 	var log lockedBuffer
+	var srv *Server
 	e := newEnv(t, func(s *Server) {
+		srv = s
 		s.http = &http.Client{}
 		s.opts.Logger = slog.New(slog.NewTextHandler(&log, nil))
 	})
@@ -1298,8 +1302,12 @@ func TestModelErrorsLogged(t *testing.T) {
 		"passage": "Private reading matter here.", "selection": "matter",
 		"messages": []map[string]string{{"role": "user", "content": "意思？"}},
 	}))
+	// Through OpenRouter: which providers it was told to try, too.
+	req := httptest.NewRequestWithContext(context.WithValue(t.Context(), userKey, &store.User{ID: 7}), "POST", "/api/annotate", nil)
+	srv.logModelError(req, "routed", provider.Config{Kind: "openai", BaseURL: "https://openrouter.ai/api/v1", Model: "m",
+		Routing: &provider.Routing{Order: []string{"google-vertex"}, Ignore: []string{"meta"}}}, 503, "down")
 	got := log.String()
-	for _, want := range []string{`msg="glosses failed"`, `msg="Ask AI failed"`, "model=tiny-model", "status=429", "Slow down", "paragraphs=1", "host=127.0.0.1"} {
+	for _, want := range []string{`msg="glosses failed"`, `msg="Ask AI failed"`, "order=google-vertex ignore=meta", "host=openrouter.ai", "model=tiny-model", "status=429", "Slow down", "paragraphs=1", "host=127.0.0.1"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("log lacks %q:\n%s", want, got)
 		}

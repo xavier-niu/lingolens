@@ -327,6 +327,11 @@ func TestErrorMessage(t *testing.T) {
 		`{"message": "bad request"}`:                               "bad request",
 		`<html>internal console: secret</html>`:                    "",
 		`{"items": ["secret"]}`:                                    "",
+		// OpenRouter: which provider failed, and what it said.
+		`{"error": {"code": 503, "message": "Provider returned error", "metadata": {"provider_name": "Meta", "raw": "{\"error\":{\"message\":\"Model overloaded\"}}"}}}`: "Provider returned error (Meta): Model overloaded",
+		`{"error": {"message": "Provider returned error", "metadata": {"provider_name": "Meta", "raw": "upstream timed out"}}}`:                                          "Provider returned error (Meta): upstream timed out",
+		`{"error": {"message": "Provider returned error", "metadata": {"provider_name": "Meta", "raw": {"code": "busy"}}}}`:                                              `Provider returned error (Meta): {"code":"busy"}`,
+		`{"error": {"message": "Provider returned error", "metadata": {"provider_name": "Meta"}}}`:                                                                       "Provider returned error (Meta)",
 	} {
 		if got := errorMessage([]byte(body)); got != want {
 			t.Errorf("errorMessage(%s) = %q, want %q", body, got, want)
