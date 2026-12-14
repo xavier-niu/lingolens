@@ -229,10 +229,14 @@ func (s *Server) handleAnnotate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	start := time.Now()
 	nd := newNDJSON(w)
+	defer nd.close()
 	lv := levels.Get(req.Level)
 	ctx, meter := s.bookMeter(r, req.Book)
+	left := len(req.Segments)
 	err = s.annotator.Stream(ctx, client, cfg, lv, req.Segments, func(res annotate.Result) error {
+		left -= max(len(res.IDs), 1)
 		if res.Error != "" {
 			s.logModelError(r, "glosses failed", cfg, res.Status, res.Error, "paragraphs", len(res.IDs))
 			return nd.send(map[string]any{"type": "error", "ids": res.IDs, "error": res.Error, "status": res.Status})
@@ -243,6 +247,7 @@ func (s *Server) handleAnnotate(w http.ResponseWriter, r *http.Request) {
 		s.logModelError(r, "glosses failed", cfg, http.StatusBadGateway, err.Error())
 		_ = nd.send(map[string]any{"type": "error", "error": err.Error()})
 	}
+	s.logGone(r, "glosses abandoned: the browser hung up", cfg, start, "paragraphs", left)
 	_ = nd.send(map[string]any{"type": "done", "bookTokens": meter.save()})
 }
 
@@ -315,7 +320,9 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 		writeProviderError(w, err)
 		return
 	}
+	start := time.Now()
 	nd := newNDJSON(w)
+	defer nd.close()
 	system := ChatSystemPrompt(levels.Get(req.Level), req.Passage, req.Selection)
 	ctx, meter := s.bookMeter(r, req.Book)
 	if chatIDRe.MatchString(req.Chat) {
@@ -335,6 +342,7 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 		s.logModelError(r, "Ask AI failed", cfg, status, err.Error())
 		_ = nd.send(map[string]any{"type": "error", "error": err.Error(), "status": status})
 	}
+	s.logGone(r, "Ask AI abandoned: the browser hung up", cfg, start)
 	_ = nd.send(map[string]any{"type": "done", "bookTokens": meter.save()})
 }
 
@@ -477,32 +485,89 @@ func writeProviderError(w http.ResponseWriter, err error) {
 }
 
 // ndjson streams newline-delimited JSON, flushing after each line.
+//
+// A model can take minutes over its first answer. Proxies in front of the
+// server (Cloudflare gives up after 100s of silence, nginx after 60s) would
+// cut the stream off and answer the browser themselves, and the server would
+// never hear why. So the headers go out at once, and a blank line, which the
+// browser skips, every keepAliveEvery while nothing else is sent.
 type ndjson struct {
-	w       http.ResponseWriter
-	rc      *http.ResponseController
-	started bool
+	mu   sync.Mutex
+	w    http.ResponseWriter
+	rc   *http.ResponseController
+	stop chan struct{}
 }
 
+var keepAliveEvery = 15 * time.Second
+
 func newNDJSON(w http.ResponseWriter) *ndjson {
-	return &ndjson{w: w, rc: http.NewResponseController(w)}
+	n := &ndjson{w: w, rc: http.NewResponseController(w), stop: make(chan struct{})}
+	h := w.Header()
+	h.Set("Content-Type", "application/x-ndjson; charset=utf-8")
+	h.Set("Cache-Control", "no-store")
+	h.Set("X-Accel-Buffering", "no")
+	w.WriteHeader(http.StatusOK)
+	_ = n.rc.Flush()
+	go n.keepAlive()
+	return n
+}
+
+func (n *ndjson) keepAlive() {
+	t := time.NewTicker(keepAliveEvery)
+	defer t.Stop()
+	for {
+		select {
+		case <-n.stop:
+			return
+		case <-t.C:
+			if n.write([]byte("\n")) != nil {
+				return
+			}
+		}
+	}
+}
+
+func (n *ndjson) write(b []byte) error {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	select {
+	case <-n.stop:
+		return http.ErrHandlerTimeout // closed: the handler has returned
+	default:
+	}
+	if _, err := n.w.Write(b); err != nil {
+		return err
+	}
+	return n.rc.Flush()
 }
 
 func (n *ndjson) send(v any) error {
-	if !n.started {
-		n.w.Header().Set("Content-Type", "application/x-ndjson; charset=utf-8")
-		n.w.Header().Set("Cache-Control", "no-store")
-		n.w.Header().Set("X-Accel-Buffering", "no")
-		n.w.WriteHeader(http.StatusOK)
-		n.started = true
-	}
 	b, err := json.Marshal(v)
 	if err != nil {
 		return err
 	}
-	if _, err := n.w.Write(append(b, '\n')); err != nil {
-		return err
+	return n.write(append(b, '\n'))
+}
+
+// close stops the keep-alive lines; call it before the handler returns.
+func (n *ndjson) close() {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	select {
+	case <-n.stop:
+	default:
+		close(n.stop)
 	}
-	return n.rc.Flush()
+}
+
+// logGone notes a stream the browser (or a proxy between) hung up on before
+// it was done, which the browser may show as a failure the server never saw.
+func (s *Server) logGone(r *http.Request, msg string, cfg provider.Config, start time.Time, more ...any) {
+	if r.Context().Err() == nil {
+		return
+	}
+	args := []any{"user", currentUser(r.Context()).ID, "model", cfg.Model, "after", time.Since(start).Round(time.Millisecond)}
+	s.opts.Logger.Warn(msg, append(args, more...)...)
 }
 
 // logModelError notes a model call that failed, so the server's admin can see

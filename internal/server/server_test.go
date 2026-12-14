@@ -1319,6 +1319,60 @@ func TestModelErrorsLogged(t *testing.T) {
 	}
 }
 
+// A model slow over its first answer: the stream starts at once and carries
+// blank lines meanwhile, so no proxy in between gives up on the silence. A
+// browser that hangs up anyway is logged, as the browser shows a failure.
+func TestSlowModelKeepsStreamAlive(t *testing.T) {
+	release := make(chan struct{})
+	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+	}))
+	defer model.Close()
+	defer close(release)
+	old := keepAliveEvery
+	keepAliveEvery = 20 * time.Millisecond
+	defer func() { keepAliveEvery = old }()
+	var log lockedBuffer
+	e := newEnv(t, func(s *Server) {
+		s.http = &http.Client{}
+		s.opts.Logger = slog.New(slog.NewTextHandler(&log, nil))
+	})
+	c := e.signIn(t, "a@example.com", false)
+	status(t, e.do(t, c, "PUT", "/api/me/model", map[string]any{
+		"preset": "custom", "kind": "openai", "base_url": model.URL + "/v1", "model": "slow-model", "api_key": "sk-k",
+	}))
+	ctx, cancel := context.WithCancel(t.Context())
+	body, _ := json.Marshal(map[string]any{"segments": []map[string]string{{"id": "s0", "text": "Some words to gloss."}}})
+	req, _ := http.NewRequestWithContext(ctx, "POST", e.srv.URL+"/api/annotate", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := c.Do(req) // answers while the model still thinks
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != 200 || !strings.HasPrefix(resp.Header.Get("Content-Type"), "application/x-ndjson") {
+		t.Fatalf("status %d, type %q", resp.StatusCode, resp.Header.Get("Content-Type"))
+	}
+	buf := make([]byte, 3)
+	if _, err := io.ReadFull(resp.Body, buf); err != nil || string(buf) != "\n\n\n" {
+		t.Fatalf("read %q, %v; want blank lines", buf, err)
+	}
+	cancel()
+	resp.Body.Close()
+	deadline := time.Now().Add(5 * time.Second)
+	for !strings.Contains(log.String(), "glosses abandoned") && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	got := log.String()
+	for _, want := range []string{`msg="glosses abandoned: the browser hung up"`, "model=slow-model", "after=", "paragraphs=1"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("log lacks %q:\n%s", want, got)
+		}
+	}
+}
+
 // Saved models: added, edited, switched and deleted, each with its own key,
 // which never comes back; only their owner reaches them.
 func TestSavedModelsAPI(t *testing.T) {
