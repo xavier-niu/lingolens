@@ -2,7 +2,8 @@
 export class ApiError extends Error {
   status: number
   offline: boolean
-  constructor(message: string, status: number, opts?: { offline?: boolean })
+  code: string
+  constructor(message: string, status: number, opts?: { offline?: boolean; code?: string })
 }
 export const net: { online: boolean; pending: number; syncing: boolean }
 export function setOnline(on: boolean): void

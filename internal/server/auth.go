@@ -306,8 +306,9 @@ func ipKey(ip string) string {
 // ---------------------------------------------------------------- handlers
 
 type loginRequest struct {
-	Email    string `json:"email"`
-	Password string `json:"password"`
+	Email     string `json:"email"`
+	Password  string `json:"password"`
+	Turnstile string `json:"turnstile"` // the Turnstile widget's token, when it's on
 }
 
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
@@ -320,6 +321,9 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	keys := []string{ipKey(ip), "email:" + email}
 	if s.limiter.blocked(keys...) {
 		writeError(w, http.StatusTooManyRequests, "Too many failed attempts. Wait 15 minutes and try again.")
+		return
+	}
+	if !s.checkTurnstile(w, r, req.Turnstile, ip) {
 		return
 	}
 	u, err := s.opts.Store.Authenticate(r.Context(), email, req.Password)
@@ -349,15 +353,19 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 // account exists it refuses, so it can't be used to add more admins.
 func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Email    string `json:"email"`
-		Name     string `json:"name"`
-		Password string `json:"password"`
+		Email     string `json:"email"`
+		Name      string `json:"name"`
+		Password  string `json:"password"`
+		Turnstile string `json:"turnstile"`
 	}
 	if !decode(w, r, &req) {
 		return
 	}
 	if !s.needsSetup(r) {
 		writeError(w, http.StatusConflict, "This server is already set up. Sign in instead.")
+		return
+	}
+	if !s.checkTurnstile(w, r, req.Turnstile, s.clientIP(r)) {
 		return
 	}
 	u, err := s.opts.Store.CreateFirstAdmin(r.Context(), req.Email, req.Name, req.Password)

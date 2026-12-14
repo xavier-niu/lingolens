@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Spinner } from "@/components/ui/spinner"
+import { Turnstile } from "@/components/turnstile"
 
 // Sign-in, or first-run setup while the server has no accounts.
 export function LoginView() {
@@ -16,7 +17,12 @@ export function LoginView() {
   const setup = useApp((s) => !!s.config.needs_setup)
   const error = useApp((s) => s.loginError)
   const lang = useApp((s) => s.lang)
+  const siteKey = useApp((s) => s.config.turnstile_site_key || "")
   const [busy, setBusy] = React.useState(false)
+  // Cloudflare Turnstile, when the server asks for it: its latest token, and
+  // a count of attempts, each of which uses a token up.
+  const token = React.useRef("")
+  const [attempt, setAttempt] = React.useState(0)
   const email = React.useRef<HTMLInputElement>(null)
   const password = React.useRef<HTMLInputElement>(null)
   const confirm = React.useRef<HTMLInputElement>(null)
@@ -29,8 +35,10 @@ export function LoginView() {
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
     setBusy(true)
-    const field = await submitLogin(email.current!.value, password.current!.value, confirm.current?.value ?? "")
+    const sent = token.current
+    const field = await submitLogin(email.current!.value, password.current!.value, confirm.current?.value ?? "", sent)
     setBusy(false)
+    if (sent) setAttempt((n) => n + 1)
     if (!field) {
       password.current!.value = ""
       if (confirm.current) confirm.current.value = ""
@@ -83,6 +91,9 @@ export function LoginView() {
           </div>
         </div>
 
+        {shown && siteKey && (
+          <Turnstile siteKey={siteKey} lang={lang} attempt={attempt} onToken={(v) => { token.current = v }} />
+        )}
         <p id="login-error" role="alert" className="mt-3 mb-0 text-[13px] text-destructive empty:hidden">{error}</p>
         <Button id="login-submit" type="submit" size="lg" className="mt-6 h-11 w-full rounded-xl text-[15px]" disabled={busy} aria-busy={busy || undefined}>
           {busy && <Spinner />}

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"net/url"
 	"strings"
 	"sync"
 	"testing"
@@ -273,5 +274,104 @@ func TestPasswordResetRevokesAgentTokens(t *testing.T) {
 	}
 	if got := status(t, e.do(t, user, "GET", "/api/me", nil)); got != 401 {
 		t.Fatalf("session after a reset: %d, want 401", got)
+	}
+}
+
+// fakeTurnstile stands in for Cloudflare's siteverify: it accepts the token
+// "good" and records what it was sent.
+type fakeTurnstile struct {
+	mu    sync.Mutex
+	calls []url.Values
+}
+
+func (f *fakeTurnstile) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	r.ParseForm()
+	f.mu.Lock()
+	f.calls = append(f.calls, r.PostForm)
+	f.mu.Unlock()
+	ok := r.PostForm.Get("secret") == "test-secret" && r.PostForm.Get("response") == "good"
+	writeJSON(w, 200, map[string]any{"success": ok, "error-codes": []string{}})
+}
+
+func TestTurnstile(t *testing.T) {
+	// Off unless both keys are set.
+	for _, opts := range []Options{{}, {TurnstileSiteKey: "site"}, {TurnstileSecret: "secret"}} {
+		e := newEnv(t, func(s *Server) {
+			s.opts.TurnstileSiteKey, s.opts.TurnstileSecret = opts.TurnstileSiteKey, opts.TurnstileSecret
+		})
+		cfg := decodeJSON[map[string]any](t, e.do(t, e.client(), "GET", "/api/config", nil))
+		if cfg["turnstile_site_key"] != "" {
+			t.Fatalf("site key %q shown with %+v", cfg["turnstile_site_key"], opts)
+		}
+		e.signIn(t, "a@example.com", false) // signs in without a token
+	}
+
+	cf := &fakeTurnstile{}
+	verify := httptest.NewServer(cf)
+	defer verify.Close()
+	on := func(s *Server) {
+		s.opts.TurnstileSiteKey, s.opts.TurnstileSecret, s.opts.TurnstileVerifyURL = "test-site", "test-secret", verify.URL
+	}
+	e := newEnv(t, on)
+	c := e.client()
+	if cfg := decodeJSON[map[string]any](t, e.do(t, c, "GET", "/api/config", nil)); cfg["turnstile_site_key"] != "test-site" {
+		t.Fatalf("config: %v", cfg)
+	}
+	// First-run setup asks too.
+	setup := map[string]string{"email": "admin@example.com", "password": testPassword}
+	if got := status(t, e.do(t, c, "POST", "/api/auth/setup", setup)); got != 403 {
+		t.Fatalf("setup without a token: %d, want 403", got)
+	}
+	setup["turnstile"] = "good"
+	if got := status(t, e.do(t, c, "POST", "/api/auth/setup", setup)); got != 201 {
+		t.Fatalf("setup with a token: %d", got)
+	}
+
+	login := func(password, token string) *http.Response {
+		return e.do(t, e.client(), "POST", "/api/auth/login", map[string]string{"email": "admin@example.com", "password": password, "turnstile": token})
+	}
+	for _, token := range []string{"", "bad"} {
+		resp := login(testPassword, token)
+		out := decodeJSON[map[string]string](t, resp)
+		if resp.StatusCode != 403 || out["code"] != "turnstile" {
+			t.Fatalf("token %q: %d %v", token, resp.StatusCode, out)
+		}
+	}
+	if got := status(t, login(testPassword, "good")); got != 200 {
+		t.Fatalf("good token: %d", got)
+	}
+	cf.mu.Lock()
+	last := cf.calls[len(cf.calls)-1]
+	cf.mu.Unlock()
+	if last.Get("secret") != "test-secret" || last.Get("response") != "good" || last.Get("remoteip") != "127.0.0.1" {
+		t.Fatalf("siteverify got %v", last)
+	}
+
+	// The rate limit comes first: a blocked client doesn't reach Cloudflare.
+	for range loginMaxFailures {
+		status(t, login("wrong password", "good"))
+	}
+	cf.mu.Lock()
+	before := len(cf.calls)
+	cf.mu.Unlock()
+	if got := status(t, login(testPassword, "good")); got != 429 {
+		t.Fatalf("after %d failures: %d, want 429", loginMaxFailures, got)
+	}
+	cf.mu.Lock()
+	after := len(cf.calls)
+	cf.mu.Unlock()
+	if after != before {
+		t.Fatal("a throttled sign-in was sent to Cloudflare")
+	}
+
+	// It fails closed when Cloudflare can't be reached.
+	down := newEnv(t, on, func(s *Server) { s.opts.TurnstileVerifyURL = "http://127.0.0.1:1/siteverify" })
+	if _, err := down.st.CreateUser(t.Context(), "a@example.com", "", testPassword, false); err != nil {
+		t.Fatal(err)
+	}
+	resp := down.do(t, down.client(), "POST", "/api/auth/login", map[string]string{"email": "a@example.com", "password": testPassword, "turnstile": "good"})
+	out := decodeJSON[map[string]string](t, resp)
+	if resp.StatusCode != 503 || out["code"] != "turnstile_unavailable" {
+		t.Fatalf("Cloudflare unreachable: %d %v", resp.StatusCode, out)
 	}
 }

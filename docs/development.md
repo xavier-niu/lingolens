@@ -45,7 +45,7 @@ internal/provider/    model adapters for the user's own key (OpenAI-compatible v
 internal/netguard/    the dial-time guard that keeps web-page import and model calls on public internet addresses
 internal/annotate/    prompts, chunking, alignment of LLM output to exact offsets, caches, lookup
 internal/importer/    web-page (readability + SSRF-safe fetcher (netguard), or a page the bookmarklet sent) and EPUB import, HTML → Markdown (PDFs are read in the browser: web/ui/src/lib/pdftext.js)
-internal/server/      HTTP handlers, sessions, CSRF guard and security headers, sign-in throttling (client address through trusted proxies), NDJSON streaming, chat prompt
+internal/server/      HTTP handlers, sessions, CSRF guard and security headers, sign-in throttling (client address through trusted proxies), Cloudflare Turnstile, NDJSON streaming, chat prompt
 skills/lingolens/     agent skill (SKILL.md + upload script), embedded and served as a zip; skills/install.sh installs it
 e2e/                  browser tests (Playwright): run.mjs starts a fresh server and runs the suites; fixtures/ for imports
 web/ui/               the web app (React, TypeScript, shadcn/ui, Tailwind CSS; built by Vite into web/dist, which web/embed.go embeds)

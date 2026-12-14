@@ -8,10 +8,11 @@
 import { t } from './i18n.js';
 
 export class ApiError extends Error {
-  constructor(message, status, { offline = false } = {}) {
+  constructor(message, status, { offline = false, code = '' } = {}) {
     super(message);
     this.status = status;
     this.offline = offline; // the server couldn't be reached
+    this.code = code; // the server's name for the error, when it gives one ("turnstile")
   }
 }
 
@@ -50,8 +51,13 @@ export async function api(method, path, body, { keepalive = false, signal, type 
   }
   if (!resp.ok) {
     let msg = `${resp.status} ${resp.statusText}`;
-    try { msg = (await resp.json()).error || msg; } catch { /* not JSON */ }
-    throw new ApiError(msg, resp.status);
+    let code = '';
+    try {
+      const data = await resp.json();
+      msg = data.error || msg;
+      code = typeof data.code === 'string' ? data.code : '';
+    } catch { /* not JSON */ }
+    throw new ApiError(msg, resp.status, { code });
   }
   const respType = resp.headers.get('Content-Type') || '';
   return respType.includes('application/json') ? resp.json() : resp;

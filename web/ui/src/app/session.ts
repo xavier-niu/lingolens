@@ -467,16 +467,20 @@ function setNeedsSetup(on: boolean) {
 
 // The sign-in card doubles as first-run setup while the server has no accounts.
 // Returns the field to focus when something is wrong.
-export async function submitLogin(email: string, password: string, confirm: string): Promise<"email" | "password" | "confirm" | null> {
+// turnstile is the Turnstile widget's token, when the server asks for one; ""
+// before the widget has one. A token is good for one try, so the page resets
+// the widget after every attempt.
+export async function submitLogin(email: string, password: string, confirm: string, turnstile = ""): Promise<"email" | "password" | "confirm" | null> {
   const setup = !!get().config.needs_setup
   const fail = (msg: string, field: "email" | "password" | "confirm") => { set({ loginError: msg }); return field }
   email = email.trim()
   if (!email || !password) return fail(t("login.missing"), email ? "password" : "email")
   if (setup && [...password].length < 8) return fail(t("setup.short"), "password")
   if (setup && password !== confirm) return fail(t("setup.mismatch"), "confirm")
+  if (get().config.turnstile_site_key && !turnstile) return fail(t("login.verify"), "password")
   set({ loginError: "" })
   try {
-    await api("POST", setup ? "/api/auth/setup" : "/api/auth/login", { email, password })
+    await api("POST", setup ? "/api/auth/setup" : "/api/auth/login", { email, password, ...(turnstile ? { turnstile } : {}) })
     if (setup) setNeedsSetup(false)
     await startSession(await api("GET", "/api/me"))
     return null
@@ -486,6 +490,8 @@ export async function submitLogin(email: string, password: string, confirm: stri
       set({ loginError: t("setup.done") })
       return "password"
     }
+    if (error.code === "turnstile") return fail(t("login.verifyFailed"), "password")
+    if (error.code === "turnstile_unavailable") return fail(t("login.verifyDown"), "password")
     return fail(error.message, "password")
   }
 }

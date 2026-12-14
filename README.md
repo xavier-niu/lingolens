@@ -100,6 +100,8 @@ docker run -d --name lingolens --restart unless-stopped \
   xavierniu/lingolens:latest
 ```
 
+To ask Cloudflare whether each visitor to the sign-in page is a person, add its Turnstile keys: `-e LINGOLENS_TURNSTILE_SITE_KEY=… -e LINGOLENS_TURNSTILE_SECRET=…` (see [Turnstile](docs/configuration.md#turnstile)).
+
 All settings are listed in [Configuration](docs/configuration.md).
 
 ### Update

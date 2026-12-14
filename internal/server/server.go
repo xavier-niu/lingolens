@@ -51,7 +51,13 @@ type Options struct {
 	// TrustedProxies are the peers (reverse proxies) whose X-Forwarded-For,
 	// X-Real-IP and X-Forwarded-Proto headers are believed; none when empty.
 	TrustedProxies []netip.Prefix
-	Logger         *slog.Logger
+	// Cloudflare Turnstile ("verify you are human") at sign-in and first-run
+	// setup; off unless both are set.
+	TurnstileSiteKey string
+	TurnstileSecret  string
+	// TurnstileVerifyURL replaces Cloudflare's siteverify endpoint (for tests).
+	TurnstileVerifyURL string
+	Logger             *slog.Logger
 }
 
 type Server struct {
@@ -60,6 +66,7 @@ type Server struct {
 	http      *http.Client // model calls: kept off private addresses (see provider.NewHTTPClient)
 	limiter   *loginLimiter
 	fetcher   *importer.Fetcher
+	turnstile *http.Client
 }
 
 func New(opts Options) *Server {
@@ -72,6 +79,7 @@ func New(opts Options) *Server {
 		limiter:   newLoginLimiter(),
 		fetcher:   importer.NewFetcher(opts.AllowPrivateFetch),
 		http:      provider.NewHTTPClient(opts.AllowPrivateModel),
+		turnstile: &http.Client{Timeout: 10 * time.Second},
 	}
 }
 
@@ -178,6 +186,8 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 		"gloss_version": annotate.PromptVersion,
 		"allow_fake":    s.opts.AllowFake,
 		"needs_setup":   s.needsSetup(r),
+		// Set when sign-in asks Cloudflare Turnstile whether this is a person.
+		"turnstile_site_key": s.turnstileSiteKey(),
 	})
 }
 

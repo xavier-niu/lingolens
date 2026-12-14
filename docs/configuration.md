@@ -11,6 +11,7 @@ LingoLens is configured with command-line flags or environment variables. In Doc
 | `LINGOLENS_SECURE_COOKIES=1` | off | Mark the session cookie `Secure`; set it when serving over HTTPS (e.g. behind a TLS proxy). Without it, the cookie is still `Secure` when a trusted proxy sends `X-Forwarded-Proto: https` |
 | `LINGOLENS_PUBLIC_URL` | from each request | How people reach the app, e.g. `https://read.example.com`; used in the links returned to agents. Set it behind a proxy. |
 | `LINGOLENS_TRUSTED_PROXIES` | loopback and private addresses | Reverse proxies whose `X-Forwarded-For`, `X-Real-IP` and `X-Forwarded-Proto` are believed: addresses or CIDR ranges, separated by commas, or `none`. Sign-in limits count each client's address; behind a proxy that isn't trusted, every client looks like the proxy and shares one limit. See [Behind a reverse proxy](#behind-a-reverse-proxy) |
+| `LINGOLENS_TURNSTILE_SITE_KEY`, `LINGOLENS_TURNSTILE_SECRET` | unset (off) | With both set, sign-in and first-run setup ask [Cloudflare Turnstile](https://developers.cloudflare.com/turnstile/) whether the visitor is a person. See [Turnstile](#turnstile) |
 | `LINGOLENS_MODEL_ALLOW_PRIVATE=1` | off | Let AI base URLs reach private and loopback addresses, such as Ollama or LiteLLM on your own machine or network, and use the environment's `HTTPS_PROXY` for model calls. Turn it on only if everyone with an account may reach that network |
 | `-static` / `LINGOLENS_STATIC_DIR` | embedded | Serve the UI from a directory instead, such as `web/dist` after `make ui` (no Go rebuild needed) |
 | `LINGOLENS_FETCH_ALLOW_PRIVATE=1` | off | Let web-page import reach private and loopback addresses. For local testing only. |
@@ -25,6 +26,15 @@ A reverse proxy (Caddy, nginx) connects to LingoLens from its own address and te
 - If people can reach LingoLens directly from a private network (at home, say) and you don't use a proxy there, set `LINGOLENS_TRUSTED_PROXIES=none`.
 - If your proxy runs elsewhere, list its address: `LINGOLENS_TRUSTED_PROXIES=203.0.113.5`.
 - If Cloudflare's proxy sits in front of yours, let your proxy pass on the visitor's address (Caddy: `trusted_proxies` with [Cloudflare's ranges](https://www.cloudflare.com/ips/), and `client_ip_headers CF-Connecting-IP`), or every visitor looks like a Cloudflare server.
+
+## Turnstile
+
+[Cloudflare Turnstile](https://developers.cloudflare.com/turnstile/) puts a "Verify you are human" check on the sign-in page, usually without a puzzle. It is off unless both keys are set.
+
+1. In the Cloudflare dashboard, open **Turnstile**, add a widget for your site's hostname (e.g. `read.example.com`), and copy its site key and secret key.
+2. Start LingoLens with `-e LINGOLENS_TURNSTILE_SITE_KEY=… -e LINGOLENS_TURNSTILE_SECRET=…`.
+
+The sign-in page then loads Cloudflare's script from `challenges.cloudflare.com`, and the server checks each attempt's token with Cloudflare (after the sign-in limits, before the password). If Cloudflare can't be reached, nobody can sign in until it can; remove the keys and restart to turn the check off. Cloudflare's test keys, which always pass, are `1x00000000000000000000AA` (site) and `1x0000000000000000000000000000000AA` (secret).
 
 ## Accounts
 

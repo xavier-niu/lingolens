@@ -4,8 +4,9 @@ JSON in and out; streaming endpoints return NDJSON (one JSON object per line). E
 
 | Endpoint | Purpose |
 |---|---|
-| `POST /api/auth/login`, `POST /api/auth/logout` | `{email, password}` → session cookie. Failed sign-ins are limited (`429`) |
-| `POST /api/auth/setup` | First-run setup: `{email, password, name?}` creates the first admin and signs in; `409` once any account exists |
+| `GET /api/config` | Levels and server options; `turnstile_site_key` is set when sign-in asks Cloudflare Turnstile (empty otherwise) |
+| `POST /api/auth/login`, `POST /api/auth/logout` | `{email, password, turnstile?}` → session cookie. With Turnstile on, `turnstile` is the widget's token (good for one try): without a valid one the answer is `403` with `code: "turnstile"`, and `503` with `code: "turnstile_unavailable"` when Cloudflare can't be reached. Failed sign-ins are limited (`429`) |
+| `POST /api/auth/setup` | First-run setup: `{email, password, name?, turnstile?}` creates the first admin and signs in; `409` once any account exists |
 | `GET /api/me` | The user, their profile (`prefs`) and model settings (`has_key`, never the key) |
 | `PUT /api/me/prefs` | Profile; send only what changes. `level` (`A1`–`C2`), `lang` (`en`, `zh`), `readSize` (`s`, `sm`, `m`, `l`), `readWidth` (`n`, `m`, `w`), `theme` (`system`, `light`, `dark`), `readFont` (`sans`, `serif`, `lexend`, `legible`), `glossFont` (`sans`, `song`, `kai`), `hideWords`, `hidePhrases` (`true`, `false`). The reading settings are defaults for every device; Reading Options in the web app change them on one device only. Unknown values are ignored |
 | `PUT /api/me/password`, `PUT /api/me/model` | Password `{current, new}` (wrong current passwords are limited like sign-ins); `{preset, kind, base_url, model, api_key?, routing?}` (omit `api_key` to keep it, `""` to remove it; a changed `base_url` or `kind` needs the key sent again, or the answer is `400`). `routing`, used only with OpenRouter: `{sort?, order?, ignore?}`, where `sort` is `""`, `price`, `throughput` or `latency`, and `order` and `ignore` list up to 20 provider slugs each |

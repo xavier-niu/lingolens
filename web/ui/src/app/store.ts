@@ -15,6 +15,7 @@ export interface ServerConfig {
   allow_fake: boolean
   needs_setup?: boolean
   gloss_version?: string
+  turnstile_site_key?: string // set when sign-in asks Cloudflare Turnstile whether this is a person
 }
 
 export interface User { id: string | number; email: string; name?: string; is_admin?: boolean; prefs?: Partial<Prefs> }

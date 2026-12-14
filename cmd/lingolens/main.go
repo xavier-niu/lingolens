@@ -73,6 +73,8 @@ Environment:
   LINGOLENS_TRUSTED_PROXIES reverse proxies whose X-Forwarded-* headers are believed
                             (addresses or CIDR ranges; default loopback and private; "none")
   LINGOLENS_MODEL_ALLOW_PRIVATE  set to 1 to let AI base URLs reach private addresses (Ollama)
+  LINGOLENS_TURNSTILE_SITE_KEY, LINGOLENS_TURNSTILE_SECRET
+                            with both set: Cloudflare Turnstile at sign-in
   LINGOLENS_PASSWORD        password for "user add" / "user passwd" instead of a prompt
 `)
 }
@@ -130,6 +132,14 @@ func serve(args []string) error {
 			return fmt.Errorf("LINGOLENS_TRUSTED_PROXIES: %w", err)
 		}
 	}
+	siteKey := strings.TrimSpace(os.Getenv("LINGOLENS_TURNSTILE_SITE_KEY"))
+	turnstileSecret := strings.TrimSpace(os.Getenv("LINGOLENS_TURNSTILE_SECRET"))
+	switch {
+	case siteKey != "" && turnstileSecret != "":
+		logger.Info("sign-in asks Cloudflare Turnstile whether visitors are people")
+	case siteKey != "" || turnstileSecret != "":
+		logger.Warn("Turnstile is off: set both LINGOLENS_TURNSTILE_SITE_KEY and LINGOLENS_TURNSTILE_SECRET")
+	}
 	allowPrivateModel := os.Getenv("LINGOLENS_MODEL_ALLOW_PRIVATE") == "1"
 	if allowPrivateModel {
 		logger.Warn("AI base URLs may reach private addresses (LINGOLENS_MODEL_ALLOW_PRIVATE=1): give accounts only to people you trust with this server's network")
@@ -144,6 +154,8 @@ func serve(args []string) error {
 			AllowPrivateModel: allowPrivateModel,
 			PublicURL:         os.Getenv("LINGOLENS_PUBLIC_URL"),
 			TrustedProxies:    proxies,
+			TurnstileSiteKey:  siteKey,
+			TurnstileSecret:   turnstileSecret,
 		}).Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
