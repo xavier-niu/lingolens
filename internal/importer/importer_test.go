@@ -426,7 +426,8 @@ func TestPageArticleFromX(t *testing.T) {
 }
 
 // Links in an article on X sit in <div>s in the middle of a sentence, as copied
-// from one: their words stay in the line.
+// from one: their words stay in the line, and the paragraph stays in the
+// article, though a quarter of its text is in links.
 func TestPageArticleKeepsXLinks(t *testing.T) {
 	link := func(href, text string) string {
 		return `<div class="css-g5y9jx r-1loqt21 r-1471scf r-o7ynqc r-6416eg r-1ny4l3l"><a href="` + href +
@@ -436,29 +437,40 @@ func TestPageArticleKeepsXLinks(t *testing.T) {
 	span := func(text string) string {
 		return `<span data-offset-key="k"><span data-text="true">` + text + `</span></span>`
 	}
-	para := `<div data-offset-key="k" class="public-DraftStyleDefault-block public-DraftStyleDefault-ltr">` +
-		span("Everything continues to accelerate in AI. Each week brings huge changes, and ") +
+	block := func(inner string) string {
+		return `<div class="longform-unstyled" data-block="true" data-offset-key="k"><div data-offset-key="k" class="public-DraftStyleDefault-block public-DraftStyleDefault-ltr">` +
+			inner + `</div></div>`
+	}
+	para := span("Everything continues to accelerate in AI. We are in a period of deep turbulence in tech where nothing seems certain. Each week brings huge changes, and ") +
 		link("https://www.amazon.com/dp/1", "each year feels like 2 or 3 years in a normal cycle") +
 		span(". Events or capabilities from a year ago (") + link("https://www.anthropic.com/news", "Claude Opus 4.5") +
-		span(" was 1 year ago!) feel like a different era. ") +
+		span(" was 1 year ago!) feel like a different era. Companies are ") + link("https://cognition.com/blog", "adding a billion in revenue from nothing in two years") +
+		span(" and most of the world has not really felt any impact from AI. ") +
 		link("https://github.com/openai/math", "Math underwent its ") + link("https://alpo.ge/remark.pdf", "own inflection") +
-		span(". Cool early things are happening in ") + link("https://www.pi.website/", "robotics") +
-		span(". A weak form of RSI increasingly here.") + `</div>`
-	filler := strings.Repeat(`<div class="public-DraftStyleDefault-block">`+
-		span("Biology is shifting, but it will take longer due to regulation and the wet lab world, as most people expect.")+`</div>`, 4)
-	page := `<!doctype html><html><head><title>Things / X</title></head><body><main><article data-testid="tweet">` +
-		`<div data-testid="twitterArticleRichTextView"><div data-contents="true">` + para + filler + `</div></div></article></main></body></html>`
-	want := "Everything continues to accelerate in AI. Each week brings huge changes, and each year feels like 2 or 3 years in a normal cycle. " +
+		span(". Biology is shifting (but will take longer due to regulation and the wet lab meat world). Cool early things are happening in ") +
+		link("https://www.pi.website/", "robotics") + span(". A weak form of RSI increasingly here.")
+	want := "Everything continues to accelerate in AI. We are in a period of deep turbulence in tech where nothing seems certain. " +
+		"Each week brings huge changes, and each year feels like 2 or 3 years in a normal cycle. " +
 		"Events or capabilities from a year ago (Claude Opus 4.5 was 1 year ago!) feel like a different era. " +
-		"Math underwent its own inflection. Cool early things are happening in robotics. A weak form of RSI increasingly here."
+		"Companies are adding a billion in revenue from nothing in two years and most of the world has not really felt any impact from AI. " +
+		"Math underwent its own inflection. Biology is shifting (but will take longer due to regulation and the wet lab meat world). " +
+		"Cool early things are happening in robotics. A weak form of RSI increasingly here."
+	page := `<!doctype html><html><head><title>Things / X</title></head><body><main><article data-testid="tweet">` +
+		`<div data-testid="twitterArticleRichTextView"><div data-contents="true">` +
+		block(span("This is a special time.")) +
+		block(span("Some thoughts and predictions below, many of which will be wrong given the pace of change and raw uncertainty of the moment. LFG!")) +
+		block(span("(ASIDE: I left somethings sparse due to lack of time and sleep. Had lots of graphs and charts planned haha)")) +
+		block(para) +
+		block(span(strings.Repeat("Some call this the singularity, others call it hype, and either way, as before, the change is real. ", 6))) +
+		`</div></div></article></main></body></html>`
 	doc, err := PageArticle(page, "https://x.com/someone/status/1")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(doc.Content, want+"\n\n") {
-		t.Errorf("got:\n%s\n\nwant it to start with:\n%s", doc.Content, want)
+	if !strings.Contains(doc.Content, "\n\n"+want+"\n\n") {
+		t.Errorf("got:\n%s\n\nwant in it:\n%s", doc.Content, want)
 	}
-	doc, err = Selection(para, "https://x.com/someone/status/1", "Things")
+	doc, err = Selection(block(para), "https://x.com/someone/status/1", "Things")
 	if err != nil || doc.Content != want {
 		t.Errorf("selection: got %q, err %v", doc.Content, err)
 	}

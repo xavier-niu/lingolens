@@ -247,6 +247,7 @@ func extract(doc *html.Node, u *url.URL) (*Doc, error) {
 	dropPortraits(doc)
 	inlineLinkBoxes(doc)
 	shieldPictures(doc)
+	unlinkProse(doc)
 	idx := indexPage(doc)
 	article, err := readability.FromDocument(doc, u)
 	if err != nil || article.Node == nil {
@@ -345,6 +346,50 @@ func linkText(n *html.Node) int {
 	}
 	return k
 }
+
+// unlinkProse turns the links in paragraphs of prose into plain text, as
+// <span>s, before readability reads the page. Readability takes text in links
+// for page furniture: it leaves a block out of the article, or removes it, when
+// a quarter or a fifth of its text is in links, and a paragraph that cites its
+// sources can be (X's articles often are). The Markdown keeps only links'
+// words anyway. A paragraph here is the nearest block around a link holding no
+// blocks of its own, with at least proseLength characters of text, at most half
+// of it in links: menus, lists of links and related stories stay linky.
+func unlinkProse(doc *html.Node) {
+	type count struct{ text, linked int }
+	counts := map[*html.Node]count{}
+	var links []*html.Node
+	var walk func(*html.Node)
+	walk = func(n *html.Node) {
+		if n.Type == html.ElementNode && n.DataAtom == atom.A && !holdsBlock(n) {
+			links = append(links, n)
+		}
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			walk(c)
+		}
+	}
+	walk(doc)
+	for _, a := range links {
+		p := a.Parent
+		for p != nil && !isBlock(p) {
+			p = p.Parent
+		}
+		if p == nil || holdsBlock(p) {
+			continue
+		}
+		k, ok := counts[p]
+		if !ok {
+			k = count{utf8.RuneCountInString(strings.TrimSpace(textContent(p))), linkText(p)}
+			counts[p] = k
+		}
+		if k.text >= proseLength && 2*k.linked <= k.text {
+			a.Data, a.DataAtom = "span", atom.Span
+		}
+	}
+}
+
+// proseLength is the least text, in characters, of a paragraph of prose.
+const proseLength = 80
 
 // shieldPictures keeps readability from dropping a page's pictures for their
 // wrappers' names. Readability removes elements whose class or id sounds like
