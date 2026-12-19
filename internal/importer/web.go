@@ -222,6 +222,7 @@ func Selection(fragment, pageURL, title string) (*Doc, error) {
 		box.AppendChild(n)
 	}
 	dropPortraits(box)
+	inlineLinkBoxes(box)
 	content := strings.TrimSpace(pageMarkdown(box, u))
 	if textless(content) {
 		return nil, userErr("The selection has no text. Select the part to read, or nothing for the whole article.")
@@ -244,6 +245,7 @@ func pageAddress(page, pageURL string) (*url.URL, error) {
 // its pictures.
 func extract(doc *html.Node, u *url.URL) (*Doc, error) {
 	dropPortraits(doc)
+	inlineLinkBoxes(doc)
 	shieldPictures(doc)
 	idx := indexPage(doc)
 	article, err := readability.FromDocument(doc, u)
@@ -290,6 +292,58 @@ func dropPortraits(doc *html.Node) {
 	for _, n := range portraits {
 		n.Parent.RemoveChild(n)
 	}
+}
+
+// inlineLinkBoxes turns into <span>s the <div>s that hold a link in the middle
+// of a line of text, as X's articles do ("changes, and <div><a>each year
+// feels…</a></div>."). Readability would remove such a <div>, as a block of
+// nothing but links, and take the link's words out of the sentence; kept, it
+// would still break the line in two. A <div> is turned only when it holds no
+// blocks, mostly links, and has text beside it.
+func inlineLinkBoxes(doc *html.Node) {
+	var boxes []*html.Node
+	var walk func(*html.Node)
+	walk = func(n *html.Node) {
+		if n.Type == html.ElementNode && n.DataAtom == atom.Div && findLink(n) && !holdsBlock(n) && textBeside(n) {
+			text := utf8.RuneCountInString(strings.TrimSpace(textContent(n)))
+			if 2*linkText(n) >= text {
+				boxes = append(boxes, n)
+			}
+		}
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			walk(c)
+		}
+	}
+	walk(doc)
+	for _, n := range boxes {
+		n.Data, n.DataAtom = "span", atom.Span
+	}
+}
+
+// textBeside reports whether n has inline text beside it: a sibling that is
+// text, or an inline element with text.
+func textBeside(n *html.Node) bool {
+	for s := n.Parent.FirstChild; s != nil; s = s.NextSibling {
+		if s == n || strings.TrimSpace(textContent(s)) == "" {
+			continue
+		}
+		if s.Type == html.TextNode || (s.Type == html.ElementNode && !skipped[s.DataAtom] && !isBlock(s) && !holdsBlock(s)) {
+			return true
+		}
+	}
+	return false
+}
+
+// linkText counts the characters of text in links inside n.
+func linkText(n *html.Node) int {
+	if n.Type == html.ElementNode && n.DataAtom == atom.A {
+		return utf8.RuneCountInString(strings.TrimSpace(textContent(n)))
+	}
+	k := 0
+	for c := n.FirstChild; c != nil; c = c.NextSibling {
+		k += linkText(c)
+	}
+	return k
 }
 
 // shieldPictures keeps readability from dropping a page's pictures for their
