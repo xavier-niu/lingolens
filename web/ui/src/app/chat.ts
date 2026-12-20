@@ -168,9 +168,8 @@ export async function resumeChat(id: string) {
   chats.current = {
     id: c.id, bookId: c.bookId, bookTitle: c.bookTitle, selection: c.selection, passage: c.passage,
     messages: c.messages, model: c.model || "", asked: new Set(c.messages.filter((m: Message) => m.role === "user").map((m: Message) => m.content)), ctl: null,
-    saved: true, turns: [], live: null, resume: null, draws: 0,
+    saved: true, updatedAt: c.updatedAt, turns: [], live: null, resume: null, draws: 0,
   }
-  setHist({ items: null }) // its order changes once it's continued
   showConversation()
 }
 
@@ -218,10 +217,12 @@ export function loadHistory(): Promise<void> {
   return histLoad
 }
 
-// The saved conversations, with this session's first: the server may not have
-// their latest turn yet, or any turn while the first answer is still arriving.
+// The saved conversations, the last changed first, with this session's as it
+// has them: the server may not have their latest turn yet, or any turn while
+// the first answer is still arriving. Opening one doesn't change it.
 export function historyItems(items = get().hist.items): HistoryItem[] {
   const mine = [...new Set([...chats.live.values(), chats.current])].filter((c): c is Chat => !!c?.messages.length && (!!c.ctl || !!c.saved))
+  const time = (x: HistoryItem) => Date.parse(x.updatedAt) || 0
   return [
     ...mine.map((c) => {
       const qs = c.messages.filter((m) => m.role === "user")
@@ -231,7 +232,7 @@ export function historyItems(items = get().hist.items): HistoryItem[] {
       }
     }),
     ...(items || []).filter((x) => !mine.some((c) => c.id === x.id)),
-  ]
+  ].sort((a, b) => time(b) - time(a))
 }
 
 export async function deleteChat(id: string) {

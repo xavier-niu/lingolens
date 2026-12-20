@@ -284,6 +284,31 @@ check('Translate asks for the translation', (await page.textContent('#chat-turns
 check('…and leaves the input empty and ready', await page.$eval('#chat-input', (i) => i.value === '' && document.activeElement === i));
 await page.click('#chat-close');
 
+// History lists the last changed first, and opening one doesn't move it.
+await page.waitForFunction(() => fetch('/api/chats').then((r) => r.json()).then((l) => l.length === 1));
+await page.evaluate(async () => {
+  const [{ bookId, selection }] = await fetch('/api/chats').then((r) => r.json());
+  for (const q of ['Older question', 'Newer question']) {
+    await fetch(`/api/chats/${q.replace(' ', '-')}`, {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ bookId, selection, passage: selection, messages: [{ role: 'user', content: q }, { role: 'assistant', content: 'An answer.' }] }),
+    });
+  }
+});
+await page.reload(); // as when they were saved elsewhere
+await page.waitForSelector('#reader-view:not([hidden])');
+const histOrder = () => page.$$eval('.hist-open', (els) => els.map((e) => e.dataset.id.match(/^(Newer|Older)-/)?.[1] || 'Translate').join());
+await page.click('#btn-history');
+await page.waitForFunction(() => document.querySelectorAll('.hist-item').length === 3);
+const order = await histOrder();
+check('history lists the last changed first', order === 'Newer,Older,Translate', order);
+await page.click('.hist-item:nth-child(2) .hist-open');
+await page.waitForSelector('#chat-log:not([hidden]) #chat-turns .turn');
+await page.click('#chat-hist-btn');
+await page.waitForFunction(() => document.querySelectorAll('.hist-item').length === 3);
+check('…and opening one leaves the order', (await histOrder()) === order, await histOrder());
+await page.click('#chat-close');
+
 // Time spent at the end reads the text to its end.
 // Progress as the reader shows it, under the title: "45% read, …", or "Finished".
 const threadWidth = () => page.$eval('#book-stat', (el) => { const s = el.textContent; return s === 'Finished' ? 100 : +(s.match(/(\d+)% read/) || [0, 0])[1]; });
