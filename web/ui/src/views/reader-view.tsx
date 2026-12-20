@@ -236,45 +236,62 @@ export function WordCard() {
   )
 }
 
-// ------------------------------------------------------------------ Ask AI button
+// ------------------------------------------------------------------ Ask AI buttons
 
+// Translate, or Ask more: both open the sidebar about the selection; Translate
+// asks for its translation straight away, so the reader can follow up there.
 // Mouse: just above the selection. Touch: docked at the bottom of the screen,
 // clear of the system's Copy / Look Up menu.
 export function AskFab({ pressedAt }: { pressedAt: React.RefObject<number> }) {
   const t = useT()
   const fab = useApp((s) => s.fab)
-  const ref = React.useRef<HTMLButtonElement>(null)
+  const ref = React.useRef<HTMLDivElement>(null)
   React.useLayoutEffect(() => {
     if (!fab || !ref.current) return
     if (fab.docked) ref.current.style.left = ref.current.style.top = ""
     else positionNear(ref.current, fab.info.rect, true)
   }, [fab])
+  const ask = (question?: string) => () => {
+    const f = get().fab
+    hideFab()
+    // Before the chat input takes focus: cleared after, the selection takes the
+    // input's cursor with it on iOS, and the keyboard comes up typing nowhere.
+    window.getSelection()?.removeAllRanges()
+    if (!f) return
+    openChat(f.info.text, f.info.passage, question)
+    // The input stays empty, ready for a follow-up. On a touch screen it waits
+    // for a tap, so the keyboard doesn't cover the translation.
+    if (question && !f.docked) document.getElementById("chat-input")?.focus({ preventScroll: true })
+  }
+  const half = cn(
+    "inline-flex h-full items-center gap-1.5 transition-colors hover:bg-white/12 active:bg-white/20 focus-visible:outline-2 focus-visible:-outline-offset-4 focus-visible:outline-primary-foreground",
+    fab?.docked ? "px-5" : "px-3.5",
+  )
   return (
-    <button
+    <div
       id="ask-fab"
       ref={ref}
-      type="button"
+      role="group"
+      aria-label={t("chat.title")}
       hidden={!fab}
       className={cn(
-        "ask-fab z-[35] inline-flex items-center gap-1.5 rounded-full bg-primary font-semibold text-primary-foreground shadow-(--elev-float) ring-1 ring-white/10 transition-transform hover:scale-[1.03] active:scale-[.98]",
+        "ask-fab z-[35] inline-flex items-stretch divide-x divide-primary-foreground/20 overflow-hidden rounded-full bg-primary font-semibold whitespace-nowrap text-primary-foreground shadow-(--elev-float) ring-1 ring-white/10",
         fab?.docked
-          ? "docked fab-docked fixed bottom-[calc(18px+env(safe-area-inset-bottom))] left-1/2 h-11 -translate-x-1/2 px-6 text-[15px]"
-          : "absolute h-[34px] px-3.5 text-[13.5px]",
+          ? "docked fab-docked fixed bottom-[calc(18px+env(safe-area-inset-bottom))] left-1/2 h-11 -translate-x-1/2 text-[15px]"
+          : "absolute h-[34px] text-[13.5px]",
       )}
       onPointerDown={() => { pressedAt.current = Date.now() }}
       onMouseDown={(e) => e.preventDefault()} // keep the selection
-      onClick={() => {
-        const info = get().fab?.info
-        hideFab()
-        // Before the chat input takes focus: cleared after, the selection takes the
-        // input's cursor with it on iOS, and the keyboard comes up typing nowhere.
-        window.getSelection()?.removeAllRanges()
-        if (info) openChat(info.text, info.passage)
-      }}
     >
-      <SparkIcon className="spark size-4" />
-      {t("ask")}
-    </button>
+      <button id="ask-translate" type="button" className={half} onClick={ask((t("chat.chips") as string[])[0])}>
+        <Languages className="size-4" />
+        {t("ask.translate")}
+      </button>
+      <button id="ask-more" type="button" className={half} onClick={ask()}>
+        <SparkIcon className="spark size-4" />
+        {t("ask.more")}
+      </button>
+    </div>
   )
 }
 

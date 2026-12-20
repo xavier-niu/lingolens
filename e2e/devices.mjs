@@ -156,7 +156,7 @@ for (const [label, device] of [['phone', devices['iPhone 13']], ['tablet', devic
   check(`${label}: Ask AI well away from the selection`, fab.top > sel.bottom + 60, JSON.stringify({ fab, sel }));
   check(`${label}: Ask AI easy to tap`, fab.h >= 44, String(fab.h));
   await page.screenshot({ path: `${OUT}/${label}-ask-fab.png` });
-  await page.tap('#ask-fab');
+  await page.tap('#ask-more');
   await page.waitForSelector('#chat:not([hidden])');
   check(`${label}: tapping Ask AI opens the chat about the selection`, (await page.textContent('#chat')).includes(sel.text.trim().slice(0, 15)));
   // Ready to type: clearing the selection mustn't take the input's cursor with it.

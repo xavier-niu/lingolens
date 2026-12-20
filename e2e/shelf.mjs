@@ -143,7 +143,7 @@ await page.evaluate(() => {
 const pb = await page.$eval('#article p:nth-of-type(2)', (p) => { const b = p.getBoundingClientRect(); return { x: b.left + 30, y: b.top + 10 }; });
 await page.mouse.move(pb.x, pb.y); await page.mouse.up();
 await page.waitForSelector('#ask-fab:not([hidden])');
-await page.click('#ask-fab');
+await page.click('#ask-more');
 check('chat starts with the suggestions under the quote', await page.$eval('#chat-chips', (c) => c.classList.contains('start') && c.parentElement.id === 'chat-log' && c.children.length === 4));
 check('send is disabled while the input is empty', await page.$eval('#chat-send', (b) => b.disabled));
 await page.click('#chat-chips .chip');
@@ -216,7 +216,7 @@ await page.evaluate(() => {
 });
 await page.mouse.move(pb.x, pb.y); await page.mouse.up();
 await page.waitForSelector('#ask-fab:not([hidden])');
-await page.click('#ask-fab');
+await page.click('#ask-more');
 await page.waitForSelector('#chat-resume:not([hidden])');
 check('same selection offers to continue', (await page.textContent('#chat-resume')).includes('Continue'));
 await page.click('#chat-resume');
@@ -264,6 +264,24 @@ await page.click('.hist-del');
 check('deleting a conversation asks first', await accept(page));
 await page.waitForSelector('#hist-status:not(:empty)');
 check('conversation deleted from history', (await savedChats()).length === 0);
+await page.click('#chat-close');
+
+// Translate: the sidebar asks for the selection's translation at once, and
+// leaves the input empty for a follow-up.
+await page.evaluate(() => {
+  const p = document.querySelectorAll('#article p')[1];
+  p.scrollIntoView({ block: 'center' });
+  const r = document.createRange(); r.selectNodeContents(p);
+  getSelection().removeAllRanges(); getSelection().addRange(r);
+});
+const tb = await page.$eval('#article p:nth-of-type(2)', (p) => { const b = p.getBoundingClientRect(); return { x: b.left + 30, y: b.top + 10 }; });
+await page.mouse.move(tb.x, tb.y); await page.mouse.up();
+await page.waitForSelector('#ask-fab:not([hidden])');
+check('the selection offers Translate, then Ask more', await page.$$eval('#ask-fab button', (bs) => bs.map((b) => b.id).join() === 'ask-translate,ask-more'));
+await page.click('#ask-translate');
+await page.waitForFunction(() => document.querySelector('.msg.assistant:not(.pending)'));
+check('Translate asks for the translation', (await page.textContent('#chat-turns .turn')).includes('Translate this sentence') && (await page.$$('#chat-turns .turn')).length === 1);
+check('…and leaves the input empty and ready', await page.$eval('#chat-input', (i) => i.value === '' && document.activeElement === i));
 await page.click('#chat-close');
 
 // Time spent at the end reads the text to its end.
@@ -629,7 +647,7 @@ await mp.evaluate(() => {
 const mb = await mp.$eval('#article p', (p) => { const b = p.getBoundingClientRect(); return { x: b.left + 30, y: b.top + 10 }; });
 await mp.mouse.move(mb.x, mb.y); await mp.mouse.up();
 await mp.waitForSelector('#ask-fab:not([hidden])');
-await mp.click('#ask-fab');
+await mp.click('#ask-more');
 await mp.waitForSelector('#chat-model');
 check('Ask AI shows the default model under the question box', ((await mp.textContent('#chat-model')) || '').trim().length > 0, await mp.textContent('#chat-model'));
 await mp.click('#chat-model');

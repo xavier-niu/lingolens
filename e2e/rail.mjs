@@ -238,7 +238,7 @@ await page.evaluate(() => {
 const pb = await page.$eval('#article p:nth-of-type(2)', (p) => { const b = p.getBoundingClientRect(); return { x: b.left + 30, y: b.top + 10 }; });
 await page.mouse.move(pb.x, pb.y); await page.mouse.up();
 await page.waitForSelector('#ask-fab:not([hidden])');
-await page.click('#ask-fab');
+await page.click('#ask-more');
 await page.click('#chat-chips .chip');
 await page.waitForFunction(() => document.querySelector('.msg.assistant:not(.pending)'));
 r = await layout(page);
