@@ -476,6 +476,41 @@ func TestPageArticleKeepsXLinks(t *testing.T) {
 	}
 }
 
+// Headings in an article on X have the class "longform-header-two", which
+// readability takes for a page's header: they stay in the article.
+func TestPageArticleKeepsXHeadings(t *testing.T) {
+	block := func(text string) string {
+		return `<div class="longform-unstyled" data-block="true" data-offset-key="k"><div data-offset-key="k" class="public-DraftStyleDefault-block public-DraftStyleDefault-ltr">` +
+			`<span data-offset-key="k"><span data-text="true">` + text + `</span></span></div></div>`
+	}
+	heading := func(text string) string {
+		return `<div dir="ltr" class="css-146c3p1 r-bcqeeo r-1ttztb7 r-qvutc0 r-37j5jr r-a023e6 r-rjixqe r-16dba41" style="color: rgb(15, 20, 25);">` +
+			`<h2 class="longform-header-two" data-block="true" data-editor="25mv2" data-offset-key="k"><div data-offset-key="k" class="public-DraftStyleDefault-block public-DraftStyleDefault-ltr">` +
+			`<span data-offset-key="k"><span data-text="true">` + text + `</span></span></div></h2></div>`
+	}
+	prose := strings.Repeat("Some call this the singularity, others call it hype, and either way, as before, the change is real. ", 4)
+	page := `<!doctype html><html><head><title>Things / X</title></head><body><main><article data-testid="tweet">` +
+		`<div data-testid="twitterArticleRichTextView"><div data-contents="true">` +
+		block("This is a special time. "+prose) +
+		heading("AI exponent. Communication &amp; diffusion are linear, capability growth is exponential. 2 gaps are created") +
+		block(prose) +
+		heading("Ramp into the singularity") +
+		block(prose) +
+		`</div></div></article></main></body></html>`
+	doc, err := PageArticle(page, "https://x.com/someone/status/1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"\n\n## AI exponent. Communication & diffusion are linear, capability growth is exponential. 2 gaps are created\n\n",
+		"\n\n## Ramp into the singularity\n\n",
+	} {
+		if !strings.Contains(doc.Content, want) {
+			t.Errorf("missing %q in:\n%s", want, doc.Content)
+		}
+	}
+}
+
 func TestSitelessTitle(t *testing.T) {
 	body, _ := html.Parse(strings.NewReader(`<h1>Night  Trains</h1><h2>Why - and how</h2>`))
 	for in, want := range map[string]string{

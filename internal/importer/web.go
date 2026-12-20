@@ -248,6 +248,7 @@ func extract(doc *html.Node, u *url.URL) (*Doc, error) {
 	inlineLinkBoxes(doc)
 	shieldPictures(doc)
 	unlinkProse(doc)
+	unflagHeadings(doc)
 	idx := indexPage(doc)
 	article, err := readability.FromDocument(doc, u)
 	if err != nil || article.Node == nil {
@@ -386,6 +387,41 @@ func unlinkProse(doc *html.Node) {
 			a.Data, a.DataAtom = "span", atom.Span
 		}
 	}
+}
+
+// headerRe matches a class or id with "header" in it, which readability takes
+// for a page's header and removes ("site-header"), with what it holds.
+var headerRe = regexp.MustCompile(`(?i)header`)
+
+// unflagHeadings takes the class and id off headings named as headers, as X's
+// articles name theirs ("longform-header-two"): on a heading, the word says
+// what it is, not that it is page furniture. A page's own header is the
+// <header> or <div> around its title, and keeps its name.
+func unflagHeadings(doc *html.Node) {
+	var walk func(*html.Node)
+	walk = func(n *html.Node) {
+		if n.Type == html.ElementNode && isHeading(n) && headerRe.MatchString(attr(n, "class")+" "+attr(n, "id")) {
+			kept := n.Attr[:0]
+			for _, a := range n.Attr {
+				if a.Namespace != "" || (a.Key != "class" && a.Key != "id") {
+					kept = append(kept, a)
+				}
+			}
+			n.Attr = kept
+		}
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			walk(c)
+		}
+	}
+	walk(doc)
+}
+
+func isHeading(n *html.Node) bool {
+	switch n.DataAtom {
+	case atom.H1, atom.H2, atom.H3, atom.H4, atom.H5, atom.H6:
+		return true
+	}
+	return false
 }
 
 // proseLength is the least text, in characters, of a paragraph of prose.
