@@ -192,7 +192,13 @@ await page.waitForSelector('#settings-view:not([hidden])');
 await page.click('#theme-seg button[data-mode="dark"]');
 const pending = await idb(page, 'outbox');
 check('changes wait in the outbox', pending >= 4, String(pending));
-check('badge counts them', (await page.getAttribute('#net-status', 'title')).includes(String(pending)));
+// The badge counts the outbox itself, a moment after each change is queued.
+let badge = '';
+for (const end = Date.now() + 3000; Date.now() < end; await page.waitForTimeout(100)) {
+  badge = await page.getAttribute('#net-status', 'title');
+  if (badge.includes(String(await idb(page, 'outbox')))) break;
+}
+check('badge counts them', badge.includes(String(await idb(page, 'outbox'))), badge);
 await page.screenshot({ path: `${OUT}/o-settings-offline.png` });
 
 // ---- back online: everything syncs
