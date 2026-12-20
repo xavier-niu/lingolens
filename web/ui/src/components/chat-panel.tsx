@@ -572,12 +572,13 @@ function useKeyboardFit(ref: React.RefObject<HTMLElement | null>) {
 // margins, between paragraphs, the header. A press on the text leaves it open,
 // so the reader can select more to ask about, or look a word up. So do the
 // word card, the Ask AI button, the history button, notices, and the menus
-// and dialogs above it. While text is selected, a press anywhere only clears
-// the selection, as it does with the sidebar shut; the next one closes it.
+// and dialogs above it. While text is selected or a word's card is open, a
+// press anywhere only clears the selection or closes the card, as it does with
+// the sidebar shut; the next one closes the sidebar.
 export function useChatDismiss() {
   React.useEffect(() => {
     const down = (e: PointerEvent) => {
-      if (get().drawer !== "open" || e.button > 0) return
+      if (get().drawer !== "open" || e.button > 0 || get().card) return
       const sel = window.getSelection()
       if (sel && !sel.isCollapsed) return
       const target = e.target as Element
@@ -585,8 +586,9 @@ export function useChatDismiss() {
       if (target.closest?.("#chat, #card, #ask-fab, #btn-history, #rail-chats, #toast, [data-toast], [data-sonner-toaster], [data-radix-popper-content-wrapper], [data-slot=dialog-content], [data-slot=alert-dialog-content], [data-slot=dialog-overlay], [data-slot=alert-dialog-overlay], #banner")) return
       closeChat()
     }
-    document.addEventListener("pointerdown", down)
-    return () => document.removeEventListener("pointerdown", down)
+    // Ahead of the card's own handler, which closes it on the same press.
+    document.addEventListener("pointerdown", down, { capture: true })
+    return () => document.removeEventListener("pointerdown", down, { capture: true })
   }, [])
 }
 
