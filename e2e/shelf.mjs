@@ -250,6 +250,10 @@ const gap = await page.evaluate(() => {
   return { x: a.left + 40, y: (a.bottom + b.top) / 2 };
 });
 check('the space between paragraphs is blank', await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.id, gap) === 'article');
+await page.mouse.move(line.x, line.y); await page.mouse.down();
+await page.mouse.move(line.to, line.y, { steps: 5 }); await page.mouse.up();
+await page.mouse.click(gap.x, gap.y);
+check('with text selected, clicking a blank part only clears the selection', !(await selected()) && await chatOpen());
 await page.mouse.click(gap.x, gap.y);
 await page.waitForSelector('#chat', { state: 'hidden' });
 check('clicking a blank part of the page closes the sidebar', true);
